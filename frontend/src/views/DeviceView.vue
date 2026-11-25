@@ -166,6 +166,7 @@ const bleNotice = ref('')
 const diag = ref(band.diagnose())
 const diagVisible = ref(false)
 const helpVisible = ref(false)
+const scanHelpVisible = ref(false)
 
 function refreshDiag() {
   diag.value = band.diagnose()
@@ -248,10 +249,9 @@ async function connectBand() {
   } catch (e: any) {
     const msg: string = e?.message || String(e)
     if (msg.includes('CANCELLED')) {
-      ElMessage.info({
-        message: '没有完成选择：手动取消请再点一次；若弹窗里是空的，检查手机蓝牙是否开启、浏览器是否有「附近设备」/定位权限',
-        duration: 6000,
-      })
+      // 用户手动取消 或 选择器里一台设备都没有（手环被占用 / 附近设备权限未开）
+      // 直接给排查清单入口，比只弹一句提示有用
+      scanHelpVisible.value = true
       return
     }
     refreshDiag()
@@ -717,6 +717,7 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
         </el-tag>
         <span class="ble-status-text">{{ diag.title }}</span>
         <el-button link type="primary" size="small" @click="diagVisible = true">自检详情</el-button>
+        <el-button link type="warning" size="small" @click="scanHelpVisible = true">选择器里找不到手环？</el-button>
         <el-button link type="primary" size="small" @click="helpVisible = true">手环数据怎么上传</el-button>
       </div>
 
@@ -803,6 +804,45 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
       <template #footer>
         <el-button @click="refreshDiag">重新自检</el-button>
         <el-button type="primary" @click="helpVisible = true; diagVisible = false">手环数据怎么上传</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 蓝牙选择器里找不到手环：按概率排序的排查清单 -->
+    <el-dialog v-model="scanHelpVisible" title="选择器里找不到小米手环 10？" width="92%" style="max-width:520px">
+      <el-alert type="warning" :closable="false" show-icon class="scan-lead"
+                title="最常见原因是手环正被「小米运动健康」App 占用：BLE 设备一旦被某个 App 连上就会停止广播，浏览器就扫不到它。" />
+      <ol class="help-steps">
+        <li>
+          <b>① 先让手环「空出来」（命中率最高）</b>
+          <p>打开「小米运动健康 / Zepp Life」→ 设置里<b>解绑手环</b>，或到系统蓝牙设置把已配对的「Xiaomi Band / 小米手环」<b>取消配对 / 忽略</b>；
+            再清掉 App 后台（或临时开一下飞行模式再关蓝牙重开）。手环屏幕点亮、贴近手机（1 米内），然后回到本页重新点连接。</p>
+        </li>
+        <li>
+          <b>② 给 Edge 授权「附近的设备」，不只是位置</b>
+          <p>安卓 12+ 把蓝牙扫描归到「附近的设备」权限：设置 → 应用 → Edge → 权限 → <b>附近的设备 = 允许</b>；
+            同时确认「位置信息」已允许、系统的定位服务开关是开的。部分国产 ROM 默认是拒绝，不会主动弹授权。</p>
+        </li>
+        <li>
+          <b>③ 确认手环真的在广播</b>
+          <p>装一个 <b>nRF Connect</b>（或任意 BLE 扫描器）看能否扫到手环：能扫到 → 是第 ①②步（被占用/权限）；
+            nRF 也扫不到 → 手环处于已连接态或省电，先解绑/重启手环。</p>
+        </li>
+        <li>
+          <b>④ 用 Chrome 交叉验证</b>
+          <p>Edge 安卓版对 Web Bluetooth 的实现偶有差异；同一 https 地址换 <b>Chrome</b> 打开再试一次。
+            （微信/QQ/夸克/UC/厂商自带浏览器一律不行，它们没有系统蓝牙选择器。）</p>
+        </li>
+        <li>
+          <b>⑤ 仍然不行时</b>
+          <p>把选择器里能看到的其他 BLE 设备截个图发我：如果连耳机/手表都看不到，多半是系统扫描权限；
+            只有手环看不到，就基本确定是「被 App 占用/未解绑」。</p>
+        </li>
+      </ol>
+      <p class="scan-note">提示：即使连上，小米手环 4 以后（含手环 10）步数通道加密，网页只能读到心率 / 电量 / 固件；
+        步数、睡眠、消耗请用「导入手环数据」或「手环自动同步」。</p>
+      <template #footer>
+        <el-button @click="scanHelpVisible = false">知道了</el-button>
+        <el-button type="primary" @click="scanHelpVisible = false; connectBand()">按上面调好，重新连接</el-button>
       </template>
     </el-dialog>
 
@@ -992,6 +1032,8 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
 .help-steps li { margin-bottom: 10px; }
 .help-steps p { margin: 2px 0 0; font-size: 12px; color: #909399; line-height: 1.6; }
 .help-steps code { background: #eef2f7; padding: 1px 4px; border-radius: 3px; }
+.scan-lead { margin-bottom: 12px; }
+.scan-note { margin: 12px 0 0; font-size: 12px; color: #909399; line-height: 1.6; }
 
 .device-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: baseline; }
 .device-name { font-size: 15px; margin-right: 8px; }
