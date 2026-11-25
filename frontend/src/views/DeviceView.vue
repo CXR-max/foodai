@@ -248,7 +248,10 @@ async function connectBand() {
   } catch (e: any) {
     const msg: string = e?.message || String(e)
     if (msg.includes('CANCELLED')) {
-      ElMessage.info('已取消选择手环（系统弹窗里没选设备）')
+      ElMessage.info({
+        message: '没有完成选择：手动取消请再点一次；若弹窗里是空的，检查手机蓝牙是否开启、浏览器是否有「附近设备」/定位权限',
+        duration: 6000,
+      })
       return
     }
     refreshDiag()

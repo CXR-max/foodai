@@ -63,6 +63,13 @@ function uaText() {
 function browserName(ua: string) {
   if (/MicroMessenger/i.test(ua)) return '微信内置浏览器'
   if (/\bQQ\//.test(ua)) return 'QQ 内置浏览器'
+  if (/Quark/i.test(ua)) return '夸克浏览器'
+  if (/(?:^|\s)(?:UBrowser|UCBrowser)/i.test(ua)) return 'UC 浏览器'
+  if (/MiuiBrowser/i.test(ua)) return '小米浏览器'
+  if (/HeyTapBrowser/i.test(ua)) return 'OPPO 浏览器'
+  if (/VivoBrowser/i.test(ua)) return 'vivo 浏览器'
+  if (/HuaweiBrowser|HUAWEIBROWSER/i.test(ua)) return '华为浏览器'
+  if (/Baidu|baiduboxapp/i.test(ua)) return '百度 App'
   if (/EdgA?\//i.test(ua)) return 'Edge'
   if (/Chrome\//i.test(ua)) return 'Chrome'
   if (/SamsungBrowser/i.test(ua)) return '三星浏览器'
@@ -91,7 +98,11 @@ export function useMiBand() {
     const ua = uaText()
     const browser = browserName(ua)
     const platform = platformName(ua)
-    const isWeChat = browser === '微信内置浏览器' || browser === 'QQ 内置浏览器'
+    // 夸克/UC/厂商自带浏览器是 WebView 或自有内核：就算有 bluetooth 接口也没有
+    // 系统蓝牙选择器，点按钮不会弹设备列表，只会立刻报「找不到设备」。
+    const noChooser = /夸克|UC|小米浏览器|OPPO 浏览器|vivo 浏览器|华为浏览器|百度 App/
+      .test(browser)
+    const isWeChat = browser === '微信内置浏览器' || browser === 'QQ 内置浏览器' || noChooser
     const isIOS = platform === 'iOS'
     const hasBT = supportsBluetooth()
     const secure = typeof window !== 'undefined' && !!window.isSecureContext
@@ -102,7 +113,10 @@ export function useMiBand() {
         label: '浏览器 / 系统',
         value: `${browser} · ${platform}`,
         state: isWeChat || isIOS ? 'bad' : 'ok',
-        hint: isWeChat ? '内置浏览器没有蓝牙接口，请点右上角「…」→ 在浏览器打开'
+        hint: isWeChat
+          ? noChooser
+            ? '这个浏览器没有系统蓝牙选择器（就算有蓝牙接口也弹不出设备列表），请复制网址用 Chrome / Edge 打开'
+            : '内置浏览器没有蓝牙接口，请点右上角「…」→ 在浏览器打开'
           : isIOS ? 'iOS 所有浏览器都不支持 Web Bluetooth' : undefined,
       },
       {
@@ -132,7 +146,9 @@ export function useMiBand() {
       title = '页面不是安全上下文，浏览器把蓝牙接口关掉了'
     } else if (isWeChat) {
       reason = 'WECHAT'
-      title = '微信内置浏览器不支持蓝牙，需要在系统浏览器里打开'
+      title = noChooser
+        ? '夸克 / UC / 厂商自带浏览器没有系统蓝牙选择器，请用 Chrome 或 Edge 打开本页'
+        : '微信/QQ 内置浏览器不支持蓝牙，需要在系统浏览器里打开'
     } else if (isIOS) {
       reason = 'IOS'
       title = 'iOS 上的浏览器都不支持 Web Bluetooth'
@@ -173,8 +189,10 @@ export function useMiBand() {
         ],
       })
     } catch (e: any) {
-      if (e?.name === 'NotFoundError')
-        return null                       // 用户取消选择，不算错误
+      if (e?.name === 'NotFoundError') {
+        // 选择器里没选（用户取消），或扫描不到任何设备（定位权限被关时常见）
+        return null
+      }
       if (e?.name === 'SecurityError')
         throw new Error('浏览器拦下了这次蓝牙请求（需要由「点击」直接触发），请再点一次按钮')
       if (e?.name === 'NotSupportedError')
