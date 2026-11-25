@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Header, HTTPException, Query, UploadFile
 from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -26,7 +26,7 @@ from app.models.food_record import FoodRecord
 from app.models.health_profile import HealthProfile
 from app.models.user import User
 from app.schemas.device import DeviceBindIn, MetricIn, ToCheckinIn
-from app.services import band_live, points
+from app.services import band_live, band_sync, points
 from app.services.device_import import parse_metric_file, rows_to_metrics, summarize_rows
 from app.services.met import personalized_burn
 from app.services.nutrition import ACTIVITY_FACTORS, calc_bmr
@@ -265,6 +265,133 @@ def remove_device(device_id: int, user: User = Depends(get_current_user),
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ 手机侧自动同步（C 方案）
+# iPhone 快捷指令读 Apple 健康后定时 POST 到这里，与 ZIP 导入 / 蓝牙直连并存。
+# 免登录靠专用令牌（不是 JWT，不会 7 天过期）；令牌明文 AES-GCM 加密存储，
+# 每次成功上报滑动续期，凭据临期后台自动刷新；来源用 source=apple_health 区分。
+_AUTO_SOURCES = ("apple_health", "health_connect", "xiaomi_healthkit")
+_CONTROL_KEYS = {"sync_token", "source", "metrics", "battery", "device_id", "token"}
+_METRIC_FIELDS = {
+    "steps", "distance_km", "calories", "active_minutes", "floors",
+    "hr_avg", "hr_min", "hr_max", "hr_resting",
+    "sleep_minutes", "deep_sleep_minutes", "light_sleep_minutes",
+    "rem_sleep_minutes", "awake_minutes", "spo2", "stress", "raw",
+}
+
+
+@router.post("/ingest")
+def ingest_metrics(body: dict = Body(...),
+                   x_sync_token: str | None = Header(None, alias="X-Sync-Token"),
+                   db: Session = Depends(get_db)):
+    """免登录上报入口（iPhone 快捷指令 / Apple 健康专用）。
+
+    请求体可以是单条：
+      {"sync_token": "...", "steps": 8600, "sleep_minutes": 438, "calories": 210}
+    也可以批量：
+      {"sync_token": "...", "metrics": [{...}, {...}]}
+    不传 metric_date 就按服务器当天入库；同一天重复推送覆盖更新，不会产生重复行。
+    """
+    started = datetime.now()
+    token = x_sync_token or body.get("sync_token")
+    try:
+        user, device, cred = band_sync.resolve(db, token)
+    except band_sync.SyncTokenError as e:
+        raise HTTPException(401, f"{e.code}: {e.message}") from e
+
+    source = str(body.get("source") or band_sync.APPLE_SOURCE)
+    if source not in _AUTO_SOURCES:
+        source = band_sync.APPLE_SOURCE
+
+    raw_items = body["metrics"] if isinstance(body.get("metrics"), list) else [body]
+    # 同一天多次出现时合并字段（快捷指令可能分多个动作推），避免唯一键冲突
+    by_day: dict[str, dict] = {}
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        clean = {k: v for k, v in item.items() if k not in _CONTROL_KEYS}
+        if not any(k in _METRIC_FIELDS for k in clean):
+            continue
+        day = str(clean.get("metric_date") or date.today().isoformat())[:10]
+        clean.pop("metric_date", None)
+        by_day.setdefault(day, {}).update(clean)
+        by_day[day]["metric_date"] = day
+
+    written: list[str] = []
+    errors: list[str] = []
+    profile, _ = _profile_bundle(db, user.id)
+    for day, clean in by_day.items():
+        try:
+            m = MetricIn(**{**clean, "metric_date": day, "source": source})
+            payload = m.model_dump()
+            payload.pop("source", None)
+            _upsert_metric(db, user, device, payload, source, profile)
+            written.append(day)
+        except Exception as e:  # noqa: BLE001 —— 单天失败不阻断其它天，更不能中断服务
+            errors.append(f"{day}: {type(e).__name__}")
+
+    battery = body.get("battery") if isinstance(body.get("battery"), int) else None
+    if written:
+        _touch_device(db, device, source, battery)
+        band_sync.renew(db, cred)
+        band_sync.refresh_if_needed(db, cred)
+        db.commit()
+
+    final_status = "success" if written and not errors else ("partial" if written else "failed")
+    band_sync.record(
+        db, user_id=user.id, device_id=device.id, credential_id=cred.id,
+        source=source, status=final_status, items=len(written),
+        message=(f"手机上报写入 {len(written)} 天" if not errors
+                 else "部分失败：" + "；".join(errors[:3])),
+        started_at=started,
+    )
+    return {
+        "ok": bool(written) and not errors,
+        "synced": len(written),
+        "dates": written,
+        "source": source,
+        "device": {"id": device.id, "name": device.name},
+        "errors": errors[:5],
+        "renew_count": cred.renew_count or 0,
+        "hint": "数据已入库，前端轮询会自动更新；ZIP 导入仍可用作兜底",
+    }
+
+
+@router.get("/sync/status")
+def sync_status(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """同步状态可查：上次同步时间 / 成功失败 / 来源 / 令牌剩余有效期 / 数据缺口提示"""
+    return band_sync.status(db, user)
+
+
+@router.post("/sync/token")
+def issue_sync_token(payload: dict | None = Body(None),
+                     user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """签发或查看同步令牌（明文只在这里经登录态返回，用于配置 iPhone）"""
+    payload = payload or {}
+    device_id = payload.get("device_id")
+    return band_sync.issue(db, user, int(device_id) if device_id else None)
+
+
+@router.post("/sync/token/rotate")
+def rotate_sync_token(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """轮换令牌：旧的立刻失效，用新令牌更新手机上的快捷指令"""
+    return band_sync.issue(db, user, rotate=True)
+
+
+@router.delete("/sync/token")
+def revoke_sync_token(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """停用自动同步（撤回授权），已入库的历史数据保留"""
+    return {"revoked": band_sync.revoke(db, user)}
+
+
+@router.post("/sync/run")
+def run_sync_now(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """本地演示：模拟一次「令牌临期→自动刷新→重试成功」的手机上报，写入今天的数据"""
+    try:
+        return band_sync.run_mock(db, user)
+    except band_sync.SyncTokenError as e:
+        raise HTTPException(400, e.message) from e
+
+
 # ------------------------------------------------------------------ 同步
 @router.post("/{device_id}/sync")
 def sync_metrics(device_id: int, body: dict = Body(...),
@@ -306,6 +433,10 @@ def sync_metrics(device_id: int, body: dict = Body(...),
     db.commit()
     for r in written:
         db.refresh(r)
+    # 所有来源都留痕，方便排查「哪个通道最近来过数据」；状态卡只统计自动同步来源
+    band_sync.record(db, user_id=user.id, device_id=device.id,
+                     source=metrics[-1].source or "ble", status="success",
+                     items=len(written), message="前端/蓝牙上报")
     return {"synced": len(written), "dates": [r.metric_date.isoformat() for r in written],
             "device": _device_dict(device)}
 

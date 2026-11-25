@@ -106,3 +106,8 @@ _remote_main/
 backend/tools/.tmp_*
 backend/_backend_merge.log
 .npm-cache/
+
+# 手机侧自动同步：AES-GCM 主密钥与本地服务日志，绝不入库
+backend/.sync_key
+backend/_backend_http.log
+frontend/_vite_http.log

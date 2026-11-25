@@ -96,6 +96,18 @@ class Settings(BaseSettings):
     # 导出的数据包扔进这个目录，后台会自动导入（手机上不方便点上传时的备用通道）
     BAND_INBOX_DIR: Path = BASE_DIR / "band_inbox"
 
+    # ---- 手机侧自动同步（C 方案：iPhone 快捷指令 / Apple 健康上报）----
+    # 说明：小米没有面向个人开发者的云端只读 API，本方案由手机侧授权后上报，
+    # 后端定时做的是「对账 / 令牌滑动续期 / 失败重试 / 状态刷新」，不直连小米云。
+    SYNC_INGEST_ENABLED: bool = True
+    # AES-GCM 主密钥文件：放在 D 盘 backend 下，绝不入库、不进日志、不进仓库
+    SYNC_CREDENTIAL_KEY_FILE: Path = BASE_DIR / ".sync_key"
+    SYNC_TOKEN_TTL_DAYS: int = 365        # 令牌有效期；每次成功上报自动滑动续期
+    SYNC_TOKEN_SLIDING: bool = True       # 关掉则到期必须重新签发（演示对比用）
+    SYNC_STALE_HOURS: int = 26            # 超过该时长没成功同步，状态卡提示「数据缺口」
+    SYNC_RUN_KEEP_DAYS: int = 30          # 运行记录保留天数，后台定时清理
+    SYNC_WATCHDOG_SECONDS: int = 60       # 后台对账间隔（秒）
+
     # ---- 识别防刷 ----
     VISION_DAILY_QUOTA: int = 50      # 每人每天最多识别次数（0=不限制）
     VISION_DEDUPE_HOURS: int = 24     # 同图去重窗口（小时内重复上传直接回放上次结果）

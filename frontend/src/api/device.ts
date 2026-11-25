@@ -171,3 +171,69 @@ export const liveStatus = () => get<Record<string, any>>('/devices/live/status')
 
 /** 立即采一条，不用等后台那一分钟 */
 export const liveTick = () => post<{ sampled: number; at: string }>('/devices/live/tick', {})
+
+// ---------------------------------------------------------------- 手机侧自动同步（C 方案 / Apple 健康）
+export interface SyncRunInfo {
+  id: number
+  status: string
+  source: string
+  source_label: string
+  items: number
+  message: string
+  duration_ms: number | null
+  at: string | null
+}
+
+export interface SyncStatus {
+  configured: boolean
+  enabled: boolean
+  endpoint: string
+  source: string
+  source_label: string
+  credential: {
+    masked: string
+    provider: string
+    expires_at: string | null
+    days_left: number | null
+    renew_count: number
+    auto_renew: boolean
+    last_used_at: string | null
+  } | null
+  last_run: SyncRunInfo | null
+  last_success: SyncRunInfo | null
+  stale_hours: number | null
+  is_stale: boolean
+  ok_7d: number
+  failed_7d: number
+  consecutive_failures: number
+  hint: string
+  watchdog_interval: number
+  note: string
+}
+
+export interface SyncTokenResult {
+  token: string
+  masked: string
+  provider: string
+  expires_at: string | null
+  renew_count: number
+  rotated: boolean
+}
+
+/** 同步状态可查：上次同步时间 / 成功失败 / 来源 / 令牌有效期 / 数据缺口 */
+export const syncStatus = () => get<SyncStatus>('/devices/sync/status')
+
+/** 签发或查看同步令牌（明文只经登录态返回，用于配置 iPhone 快捷指令） */
+export const issueSyncToken = () => post<SyncTokenResult>('/devices/sync/token', {})
+
+/** 轮换令牌：旧的立刻失效 */
+export const rotateSyncToken = () => post<SyncTokenResult>('/devices/sync/token/rotate', {})
+
+/** 停用自动同步（撤回授权，历史数据保留） */
+export const revokeSyncToken = () => del<{ revoked: boolean }>('/devices/sync/token')
+
+/** 本地演示：模拟一次「令牌临期 → 自动刷新 → 重试成功」的手机上报 */
+export const runSyncDemo = () => post<{
+  ok: boolean; refreshed: boolean; device_id: number; source: string
+  renew_count: number; expires_at: string | null
+}>('/devices/sync/run', {})

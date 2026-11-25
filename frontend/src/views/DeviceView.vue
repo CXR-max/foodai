@@ -36,6 +36,7 @@ async function load() {
     summary.value = s
     rings.value = r
     renderChart()
+    loadSyncStatus()
   } finally {
     loading.value = false
   }
@@ -94,11 +95,16 @@ function startTimers() {
     else tick.value = Date.now()
   }, 5000)
   tickTimer = window.setInterval(() => { tick.value = Date.now() }, 5000)
+  // 同步状态变化慢，15 秒查一次即可（手机上报后页面会自动显示最新状态）
+  syncTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible') loadSyncStatus()
+  }, 15000)
 }
 
 function stopTimers() {
   if (liveTimer) { clearInterval(liveTimer); liveTimer = undefined }
   if (tickTimer) { clearInterval(tickTimer); tickTimer = undefined }
+  if (syncTimer) { clearInterval(syncTimer); syncTimer = undefined }
 }
 
 function onVisible() {
@@ -172,7 +178,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisible)
   refreshDiag()
   if (diag.value.reason === 'INSECURE')
-    bleNotice.value = '当前是 HTTP 地址，浏览器禁用了蓝牙接口。手机请用「启动手机访问.bat」打印的 https 地址；电脑想看界面用 https://localhost:5173'
+    bleNotice.value = '当前是 HTTP 地址，浏览器禁用了蓝牙接口（安全限制）。安卓手机测蓝牙请切回 https 入口；iPhone 本就不支持蓝牙，手环数据请用「手环自动同步」或「导入手环数据」，不受影响。'
   else if (!diag.value.canTry)
     bleNotice.value = diag.value.title
 })
@@ -308,6 +314,121 @@ async function unbind(d: DeviceItem) {
   await load()
 }
 
+// ---------------------------------------------------------------- 手机侧自动同步（C 方案 / Apple 健康）
+const syncInfo = ref<deviceApi.SyncStatus | null>(null)
+const syncConfigVisible = ref(false)
+const syncToken = ref('')
+const syncTokenVisible = ref(false)
+const syncBusy = ref(false)
+let syncTimer: number | undefined
+
+// 手机浏览器当前地址就是后端入口（Vite 已把 /api 代理到 8000），换 Wi-Fi 也不用改配置
+const syncEndpoint = computed(() => `${window.location.origin}/api/devices/ingest`)
+const syncPayloadJson = computed(() => JSON.stringify({
+  sync_token: syncToken.value || '<点「生成 / 查看令牌」>',
+  source: 'apple_health',
+  steps: 8600,
+  sleep_minutes: 438,
+  hr_avg: 72,
+  hr_resting: 61,
+  calories: 210,
+}, null, 2))
+const syncConfigText = computed(() =>
+  `上报地址（POST）：${syncEndpoint.value}\n` +
+  `Header：Content-Type: application/json\n` +
+  `Body：\n${syncPayloadJson.value}`)
+
+async function loadSyncStatus() {
+  try {
+    syncInfo.value = await deviceApi.syncStatus()
+  } catch {
+    // 状态卡是增强项，取不到不打扰用户、也不影响手环主数据
+  }
+}
+
+async function ensureSyncToken() {
+  syncBusy.value = true
+  try {
+    const r = await deviceApi.issueSyncToken()
+    syncToken.value = r.token
+    await loadSyncStatus()
+    return r
+  } finally {
+    syncBusy.value = false
+  }
+}
+
+async function openSyncConfig() {
+  syncConfigVisible.value = true
+  if (!syncToken.value) await ensureSyncToken()
+}
+
+async function rotateToken() {
+  await ElMessageBox.confirm(
+    '轮换后旧令牌立刻失效，需要把 iPhone 快捷指令里的令牌一起换成新的。继续？',
+    '轮换同步令牌', { confirmButtonText: '轮换', cancelButtonText: '取消', type: 'warning' })
+  syncBusy.value = true
+  try {
+    const r = await deviceApi.rotateSyncToken()
+    syncToken.value = r.token
+    ElMessage.success('已生成新令牌，请同步更新手机上的快捷指令')
+    await loadSyncStatus()
+  } finally {
+    syncBusy.value = false
+  }
+}
+
+async function revokeToken() {
+  await ElMessageBox.confirm(
+    '停用后手机将不能再上报（已入库的历史数据保留），需要时重新生成令牌即可。继续？',
+    '停用自动同步', { confirmButtonText: '停用', cancelButtonText: '取消', type: 'warning' })
+  syncBusy.value = true
+  try {
+    await deviceApi.revokeSyncToken()
+    syncToken.value = ''
+    ElMessage.success('已停用自动同步')
+    await loadSyncStatus()
+  } finally {
+    syncBusy.value = false
+  }
+}
+
+async function runSyncDemo() {
+  syncBusy.value = true
+  try {
+    const r = await deviceApi.runSyncDemo()
+    ElMessage.success(r.refreshed
+      ? '演示完成：令牌临期 → 自动刷新 → 重试上报成功，今日数据已更新'
+      : '演示完成：模拟手机上报成功，今日数据已更新')
+    await Promise.all([load(), loadLive(), loadSyncStatus()])
+  } finally {
+    syncBusy.value = false
+  }
+}
+
+// 复制：HTTP 局域网地址下 navigator.clipboard 不可用，需要 textarea 兜底
+async function copyText(text: string, what: string) {
+  if (!text) return
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+    } else {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      document.body.removeChild(ta)
+      if (!ok) throw new Error('copy failed')
+    }
+    ElMessage.success(`已复制${what}`)
+  } catch {
+    ElMessage.warning('复制失败，请长按文本手动复制')
+  }
+}
+
 const fmtDate = (s?: string | null) => (s ? s.replace('T', ' ').slice(5, 16) : '从未同步')
 const fmtSleep = (min?: number | null) =>
   min == null ? '--' : `${Math.floor(min / 60)} 小时 ${min % 60} 分`
@@ -408,6 +529,58 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
           <template v-else>锚定今日真实总量 {{ (live?.today?.anchor_steps || 0).toLocaleString() }} 步</template>
         </span>
       </div>
+    </div>
+
+    <!-- 手机侧自动同步（C 方案：iPhone 快捷指令读 Apple 健康后定时上报） -->
+    <div class="page-card sync-card">
+      <div class="sync-head">
+        <h3 class="page-title" style="margin:0">📱 手环自动同步</h3>
+        <el-tag v-if="syncInfo?.configured" :type="syncInfo.is_stale ? 'warning' : (syncInfo.last_run?.status === 'failed' ? 'danger' : 'success')"
+                size="small" effect="dark">
+          {{ syncInfo.is_stale ? '待手机上报' : (syncInfo.last_run?.status === 'failed' ? '上次失败' : '同步正常') }}
+        </el-tag>
+        <el-tag v-else type="info" size="small" effect="plain">未配置</el-tag>
+      </div>
+
+      <div class="sync-stats">
+        <div class="sync-stat">
+          <span class="k">上次同步</span>
+          <b>{{ syncInfo?.last_run?.at ? fmtDate(syncInfo.last_run.at) : '暂无记录' }}</b>
+        </div>
+        <div class="sync-stat">
+          <span class="k">本次结果</span>
+          <b :class="{ 'ok-text': syncInfo?.last_run?.status === 'success', 'err-text': syncInfo?.last_run?.status === 'failed' }">
+            {{ syncInfo?.last_run ? (syncInfo.last_run.status === 'success' ? '成功' : syncInfo.last_run.status === 'partial' ? '部分成功' : '失败') : '--' }}
+          </b>
+        </div>
+        <div class="sync-stat">
+          <span class="k">数据来源</span>
+          <b>{{ syncInfo?.source_label || 'Apple 健康' }}</b>
+        </div>
+        <div class="sync-stat">
+          <span class="k">近 7 天</span>
+          <b>成功 {{ syncInfo?.ok_7d ?? 0 }} · 失败 {{ syncInfo?.failed_7d ?? 0 }}</b>
+        </div>
+      </div>
+
+      <p class="sync-hint" :class="{ 'warn-text': syncInfo?.is_stale || syncInfo?.last_run?.status === 'failed' }">
+        {{ syncInfo?.hint || '正在读取同步状态…' }}
+      </p>
+
+      <div v-if="syncInfo?.credential" class="sync-cred">
+        <span>令牌 {{ syncInfo.credential.masked }}</span>
+        <span>· 剩余 {{ syncInfo.credential.days_left }} 天</span>
+        <span v-if="syncInfo.credential.auto_renew">· 上报后自动续期</span>
+      </div>
+
+      <div class="sync-actions">
+        <el-button type="primary" size="small" @click="openSyncConfig">配置 iPhone 快捷指令</el-button>
+        <el-button size="small" :loading="syncBusy" @click="runSyncDemo">演示一次同步</el-button>
+        <el-button size="small" plain :icon="Refresh" @click="loadSyncStatus" />
+      </div>
+      <p class="sync-note">
+        {{ syncInfo?.note || '手机侧授权后上报，后端定时对账；ZIP 导入仍保留为兜底。' }}
+      </p>
     </div>
 
     <!-- 近 7 天步数 -->
@@ -591,6 +764,55 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
         <el-button type="primary" @click="helpVisible = false; pickFile()">去选文件</el-button>
       </template>
     </el-dialog>
+
+    <!-- 手机自动同步配置：令牌 + 上报地址 + 快捷指令 JSON，一键复制 -->
+    <el-dialog v-model="syncConfigVisible" title="配置 iPhone 快捷指令（授权一次，之后自动同步）"
+               width="92%" style="max-width:560px">
+      <el-alert type="info" :closable="false" show-icon class="sync-setup-tip"
+                title="iPhone 用「快捷指令」读取 Apple 健康，定时把步数/睡眠/心率 POST 到本项目；不用再手动导出 ZIP。" />
+
+      <div class="setup-row">
+        <span class="setup-label">① 上报地址（POST）</span>
+        <div class="setup-line">
+          <code class="setup-code">{{ syncEndpoint }}</code>
+          <el-button size="small" @click="copyText(syncEndpoint, '上报地址')">复制</el-button>
+        </div>
+        <p class="setup-sub">手机与电脑须连同一 Wi-Fi；换网络后回来点「复制」取最新地址。</p>
+      </div>
+
+      <div class="setup-row">
+        <span class="setup-label">② 同步令牌（长期有效，已加密存于后端）</span>
+        <div class="setup-line">
+          <code class="setup-code token">{{ syncTokenVisible ? (syncToken || '正在生成…') : (syncInfo?.credential?.masked || '点右侧「显示」') }}</code>
+          <el-button size="small" @click="syncTokenVisible = !syncTokenVisible">{{ syncTokenVisible ? '隐藏' : '显示' }}</el-button>
+          <el-button size="small" type="primary" plain :disabled="!syncToken" @click="copyText(syncToken, '令牌')">复制令牌</el-button>
+        </div>
+        <p class="setup-sub">令牌只在这里经登录态展示；撤回或轮换后旧令牌立刻失效。</p>
+      </div>
+
+      <div class="setup-row">
+        <span class="setup-label">③ 快捷指令「获取 URL 内容」的请求体（JSON）</span>
+        <pre class="setup-json">{{ syncPayloadJson }}</pre>
+        <div class="setup-line">
+          <el-button size="small" @click="copyText(syncPayloadJson, 'JSON 请求体')">复制 JSON</el-button>
+          <el-button size="small" @click="copyText(syncConfigText, '完整配置')">复制完整配置</el-button>
+        </div>
+        <p class="setup-sub">把快捷指令里查到的健康样本数值填进对应字段，不传 metric_date 就按当天入库；同一天重复推送覆盖更新，不会产生重复行。</p>
+      </div>
+
+      <div class="setup-row">
+        <span class="setup-label">④ 管理</span>
+        <div class="setup-line">
+          <el-button size="small" :loading="syncBusy" @click="rotateToken">轮换令牌</el-button>
+          <el-button size="small" type="danger" plain :loading="syncBusy" @click="revokeToken">停用自动同步</el-button>
+        </div>
+      </div>
+
+      <p class="setup-foot">逐动作配置步骤见项目里的《iPhone 快捷指令配置清单》；ZIP 导入与蓝牙直连不受影响，仍是兜底。</p>
+      <template #footer>
+        <el-button type="primary" @click="syncConfigVisible = false">完成</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -708,6 +930,47 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
 .empty-card { text-align: center; padding: 40px 20px; }
 .empty-tip { color: #909399; font-size: 13px; margin: 0; }
 
+/* ---------------- 手机侧自动同步状态卡 ---------------- */
+.sync-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sync-stats {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+  margin: 12px 0 10px;
+}
+.sync-stat {
+  display: flex; flex-direction: column; gap: 4px;
+  background: #f7f9fc; border-radius: 8px; padding: 8px 10px;
+}
+.sync-stat .k { font-size: 11px; color: #909399; }
+.sync-stat b { font-size: 13px; color: #303133; word-break: break-all; }
+.ok-text { color: #67c23a; }
+.err-text { color: #f56c6c; }
+.warn-text { color: #e6a23c; }
+.sync-hint {
+  margin: 0; padding: 8px 10px; border-radius: 8px; background: #f0f9eb;
+  font-size: 12px; line-height: 1.6; color: #606266;
+}
+.sync-hint.warn-text { background: #fdf6ec; }
+.sync-cred { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; font-size: 11px; color: #909399; }
+.sync-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.sync-note { margin: 10px 0 0; font-size: 11px; line-height: 1.6; color: #a8abb2; }
+
+.sync-setup-tip { margin-bottom: 14px; }
+.setup-row { margin-bottom: 14px; }
+.setup-label { display: block; font-size: 13px; font-weight: 600; color: #303133; margin-bottom: 6px; }
+.setup-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.setup-code {
+  flex: 1 1 220px; min-width: 0; padding: 7px 10px; border-radius: 6px;
+  background: #f4f6f9; font-size: 12px; color: #303133; word-break: break-all;
+}
+.setup-code.token { letter-spacing: .5px; }
+.setup-sub { margin: 6px 0 0; font-size: 11px; line-height: 1.6; color: #909399; }
+.setup-json {
+  margin: 0 0 8px; padding: 10px 12px; border-radius: 8px; background: #f7f9fc;
+  font-size: 11px; line-height: 1.6; color: #303133; white-space: pre-wrap;
+  word-break: break-all; max-height: 200px; overflow: auto;
+}
+.setup-foot { margin: 4px 0 0; font-size: 11px; line-height: 1.6; color: #909399; }
+
 /* 手机上：指标网格 2 列、圆环居中 */
 @media (max-width: 768px) {
   .hero-body { flex-direction: column; }
@@ -718,5 +981,8 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
   .sleep-body { flex-direction: column; align-items: flex-start; gap: 14px; }
   /* 桌面端 flex-basis:280px 是横向基准；竖排后它会变成「高度」把卡片撑高，这里必须重置 */
   .sleep-chart { flex: none; width: 100%; }
+  /* 同步状态卡：4 列改 2 列，避免手机端数字被挤断行 */
+  .sync-stats { grid-template-columns: repeat(2, 1fr); }
+  .sync-actions :deep(.el-button) { flex: 1 1 45%; margin-left: 0; }
 }
 </style>

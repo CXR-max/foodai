@@ -2,10 +2,13 @@
 
 为什么这么设计（先看结论，再看代码）
 ------------------------------------------------
-小米运动健康没有开放 API，浏览器也读不到手环加密通道里的步数，
-所以"每隔几秒从手环真读一次"在技术上做不到。这里采用**两层数据**：
+小米有官方「运动健康数据服务 / Health Kit」云端接口，但属 B 端生态合作
+（资质审核、APK、授权视频验收），个人/课程项目拿不到；浏览器也读不到手环
+加密通道里的步数。所以"每隔几秒从手环真读一次"在技术上做不到。
+这里采用**两层数据**：
 
-1. **真实层**：用户导入的数据包（zip/CSV）或蓝牙读到的电量心率 → `device_metrics`，
+1. **真实层**：手机侧授权上报（iPhone 快捷指令读 Apple 健康）、
+   用户导入的数据包（zip/CSV）或蓝牙读到的电量心率 → `device_metrics`，
    它是这台手环今天的真实总量（比如今天走了 9000 步）。
 2. **实时层**：后台每 60 秒生成一条分钟级样本 → `device_samples`，
    把真实总量按"一天的活动曲线"摊到当前时刻（早上少、傍晚多），心率在静息值附近波动。
@@ -14,10 +17,15 @@
 不会凭空造出一个比真实值还大的数字；没有真实数据时用档案推算一个合理基线，
 并在接口里如实标 `anchor_source=demo`，页面显示「模拟基线」。
 
-想要「不用手工点上传」的真实数据，走投递目录那条路：
-把小米运动健康导出的 zip 放进 `backend/band_inbox/`（可改成同步盘目录），
-后台每隔一个周期扫一次，有新文件就自动导入、立刻参与实时插值。
-小米没有开放 API，账号直连属于逆向且要保存你的密码，本项目不这么做。
+三条数据通道并存，用 `source` 区分：
+- `apple_health`：iPhone 授权一次后由快捷指令定时上报（见 band_sync.py，主推）
+- `import`：ZIP 上传 / `band_inbox` 目录扫描（兜底，完全保留）
+- `ble`：浏览器 Web Bluetooth 直连（只能读心率/电量/固件）
+
+后台定时循环除了采样与目录扫描，还会跑一次 `band_sync.tick()`：
+做凭据临期刷新、数据缺口标记、运行记录清理等**对账**工作。
+注意这是「手机侧上报 + 后端对账」，不是后端直连小米云拉取。
+逆向私有接口 / 模拟登录一律不做。
 """
 from __future__ import annotations
 
@@ -281,6 +289,19 @@ def _upsert_rows(db: Session, filename: str, rows: list[dict]) -> None:
 _task: asyncio.Task | None = None
 
 
+def _sync_watchdog() -> None:
+    """手机侧自动同步的后台对账：凭据续期 / 数据缺口标记 / 运行记录清理。
+
+    单独包一层是为了让 band_sync 的导入只发生在后台线程，
+    即使加密依赖或凭据表出问题，也绝不影响启动阶段和采样主流程。
+    """
+    try:
+        from app.services import band_sync
+        band_sync.tick()
+    except Exception as e:  # noqa: BLE001 对账失败不能把整个同步循环带崩
+        logger.warning("自动同步对账跳过: %s", type(e).__name__)
+
+
 async def _loop() -> None:
     interval = max(15, settings.BAND_SYNC_SECONDS)
     logger.info("手环实时同步已启动：每 %s 秒采样一次", interval)
@@ -288,6 +309,7 @@ async def _loop() -> None:
         try:
             await asyncio.to_thread(sync_all)
             await asyncio.to_thread(scan_inbox)
+            await asyncio.to_thread(_sync_watchdog)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001 循环本身不能死
