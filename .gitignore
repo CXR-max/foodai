@@ -106,6 +106,8 @@ _remote_main/
 backend/tools/.tmp_*
 backend/_backend_merge.log
 .npm-cache/
+# 本地自签名 HTTPS 证书（含局域网 IP SAN，每人自己生成）
+frontend/.certs/
 
 # 手机侧自动同步：AES-GCM 主密钥与本地服务日志，绝不入库
 backend/.sync_key

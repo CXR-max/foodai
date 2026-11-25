@@ -191,6 +191,8 @@ onActivated(() => {
 
 onBeforeUnmount(() => {
   stopTimers()
+  stopLivePush()
+  void band.stopLive()
   document.removeEventListener('visibilitychange', onVisible)
 })
 
@@ -201,7 +203,15 @@ async function connectBand() {
     return
   }
   try {
-    const snap = await band.capture()
+    // 持续实时模式：连接后保持 GATT 不断开，心率通知持续推送、电量每分钟刷新
+    const snap = await band.startLive({
+      onHr: (hr) => { if (hr != null) latestLiveHr.value = hr },
+      onBattery: (b) => { if (b != null) latestLiveBattery.value = b },
+      onLost: () => {
+        stopLivePush()
+        ElMessage.warning({ message: '手环蓝牙连接已断开（自动重连失败）', duration: 6000 })
+      },
+    })
     if (!snap)
       return
 
@@ -211,6 +221,7 @@ async function connectBand() {
       platform: 'xiaomi', ble_name: snap.ble_name, battery: snap.battery ?? undefined,
       bind_source: 'ble',
     })
+    liveDeviceId.value = bound.device.id
     const metric: Partial<DeviceMetric> = {
       steps: snap.steps ?? undefined,
       hr_avg: snap.heart_rate ?? undefined,
@@ -220,11 +231,19 @@ async function connectBand() {
 
     const got: string[] = []
     if (snap.steps != null) got.push(`步数 ${snap.steps}`)
-    if (snap.heart_rate != null) got.push(`心率 ${snap.heart_rate} 次/分`)
     if (snap.battery != null) got.push(`电量 ${snap.battery}%`)
-    ElMessage.success({ message: `同步成功：${got.length ? got.join('，') : '设备信息（未读到运动数据）'}`, duration: 5000 })
+    got.push('心率实时订阅中')
+    ElMessage.success({ message: `已连接：${got.join('，')}`, duration: 5000 })
     if (snap.unsupported.length)
       ElMessage.warning({ message: `部分数据没读到：${snap.unsupported.join('；')}，可用「导入手环数据」补齐`, duration: 8000 })
+
+    // 持续实时期间，每 60 秒把最新心率/电量推给后端，
+    // 让「实时」插值和三环锚定在真实读数上（静默失败，不打断演示）
+    stopLivePush()
+    liveDeviceId.value = bound.device.id
+    if (snap.heart_rate != null) latestLiveHr.value = snap.heart_rate
+    latestLiveBattery.value = snap.battery ?? null
+    livePushTimer = window.setInterval(pushLiveMetrics, 60000)
     await load()
   } catch (e: any) {
     const msg: string = e?.message || String(e)
@@ -240,6 +259,38 @@ async function connectBand() {
     }
     diagVisible.value = true
   }
+}
+
+// ---- 持续实时的前端状态与后端推送 ----
+const latestLiveHr = ref<number | null>(null)
+const latestLiveBattery = ref<number | null>(null)
+const liveDeviceId = ref<number | null>(null)
+let livePushTimer: number | undefined
+
+/** 把蓝牙持续读到的最新心率/电量推给后端（每分钟一次，静默失败） */
+async function pushLiveMetrics() {
+  if (!liveDeviceId.value || !band.liveOn.value) return
+  const hr = latestLiveHr.value
+  try {
+    await deviceApi.syncMetrics(liveDeviceId.value, {
+      metrics: [{ hr_avg: hr ?? undefined, source: 'ble' }],
+      battery: latestLiveBattery.value ?? undefined,
+    })
+  } catch { /* 网络抖动不影响持续连接 */ }
+}
+
+function stopLivePush() {
+  if (livePushTimer) { clearInterval(livePushTimer); livePushTimer = undefined }
+  latestLiveHr.value = null
+  latestLiveBattery.value = null
+  liveDeviceId.value = null
+}
+
+/** 主动断开手环蓝牙 */
+async function disconnectBand() {
+  stopLivePush()
+  await band.stopLive()
+  ElMessage.info('已断开手环蓝牙连接')
 }
 
 // ---------------------------------------------------------------- 文件导入
@@ -632,15 +683,28 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
     <div class="page-card">
       <h3 class="page-title">🔗 连接手环</h3>
       <div class="action-row">
-        <el-button type="primary" size="large" :loading="band.connecting.value" @click="connectBand">
-          {{ band.connecting.value ? '蓝牙同步中…' : '🥽 蓝牙连接手环' }}
+        <el-button
+          v-if="!band.liveOn.value"
+          type="primary" size="large" :loading="band.connecting.value" @click="connectBand">
+          {{ band.connecting.value ? '蓝牙连接中…' : '🥽 蓝牙连接手环（实时）' }}
+        </el-button>
+        <el-button v-else size="large" type="warning" plain @click="disconnectBand">
+          ⏻ 断开手环连接
         </el-button>
         <el-button size="large" :icon="Upload" @click="pickFile">导入手环数据</el-button>
         <el-button size="large" :icon="VideoPlay" @click="simulate">生成演示数据</el-button>
       </div>
+      <div v-if="band.liveOn.value" class="live-bar">
+        <el-tag type="success" size="small" effect="dark">
+          {{ band.reconnecting.value ? '重连中…' : '蓝牙实时中' }}
+        </el-tag>
+        <span class="live-item">❤️ {{ band.liveHr.value ?? '—' }} 次/分</span>
+        <span class="live-item">🔋 {{ band.liveBattery.value != null ? `${band.liveBattery.value}%` : '—' }}</span>
+        <span class="live-name">{{ band.liveName.value }}</span>
+      </div>
       <p class="action-tip">
-        蓝牙直连能读「电量 / 实时心率」，小米手环 4 以后步数加密，读不到属于正常；
-        手环 10 的完整数据请用「导入手环数据」（支持小米运动健康导出的 ZIP 数据包）。
+        连接后会保持蓝牙不断开：心率实时跳动、电量每分钟刷新，最新读数每分钟同步到后端；
+        小米手环 4 以后步数加密，读不到属于正常，完整数据请用「导入手环数据」或「手环自动同步」。
       </p>
 
       <!-- 蓝牙环境状态：不可用时就地说清原因，绝不静默 -->
@@ -901,6 +965,15 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
   margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: #f7f9fc;
 }
 .ble-status-text { font-size: 12px; color: #606266; flex: 1 1 200px; }
+
+/* 蓝牙持续实时的状态条 */
+.live-bar {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin-top: 10px; padding: 8px 12px; border-radius: 8px;
+  background: #eefaf3; border: 0.5px solid #b7e2cd;
+}
+.live-item { font-size: 14px; color: #1f7a4d; font-weight: 500; font-variant-numeric: tabular-nums; }
+.live-name { font-size: 12px; color: #909399; margin-left: auto; }
 
 .diag-list { display: flex; flex-direction: column; gap: 10px; }
 .diag-item { border: 1px solid #ebeef5; border-radius: 8px; padding: 10px 12px; }
