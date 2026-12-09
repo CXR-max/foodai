@@ -39,11 +39,13 @@ logger = logging.getLogger("app.sync")
 
 APPLE_SOURCE = "apple_health"          # iPhone 快捷指令 / Apple 健康上报
 # 只有这几个来源算「自动同步」；ZIP 导入 / 蓝牙 / 演示不参与同步状态判断
-AUTO_SOURCES = (APPLE_SOURCE, "health_connect", "xiaomi_healthkit")
+# gadgetbridge = 安卓 Gadgetbridge 直连手环后由 Termux 同步器定时上报（本地方案）
+AUTO_SOURCES = (APPLE_SOURCE, "health_connect", "xiaomi_healthkit", "gadgetbridge")
 SOURCE_LABELS = {
     "apple_health": "Apple 健康自动同步",
     "health_connect": "Health Connect 上报",
     "xiaomi_healthkit": "小米运动健康云服务",
+    "gadgetbridge": "Gadgetbridge 手环直连上报",
     "import": "ZIP 文件导入",
     "ble": "蓝牙直连",
     "api": "第三方推送",
@@ -280,9 +282,9 @@ def status(db: Session, user: User) -> dict:
         days_left = max(0, (cred.expires_at - now).days)
 
     if cred is None:
-        hint = "还没配置自动同步。点「配置 iPhone 快捷指令」生成令牌，手机上配一次即可，之后不用再导出 ZIP。"
+        hint = "还没配置自动同步。点「配置同步令牌」生成令牌，手机侧同步器配一次即可，之后不用再导出 ZIP。"
     elif is_stale:
-        hint = f"已超过 {settings.SYNC_STALE_HOURS} 小时没收到手机上报，检查手机与电脑是否同一 Wi-Fi、快捷指令自动化是否被执行。"
+        hint = f"已超过 {settings.SYNC_STALE_HOURS} 小时没收到手机上报，检查手机与电脑是否同一 Wi-Fi、手机侧同步器是否在运行。"
     elif last and last.status == "failed":
         hint = "上次同步失败，后台已记录；下一次上报会自动重试覆盖，不影响其它功能。"
     else:
@@ -292,8 +294,10 @@ def status(db: Session, user: User) -> dict:
         "configured": cred is not None,
         "enabled": bool(cred and cred.enabled and settings.SYNC_INGEST_ENABLED),
         "endpoint": "/api/devices/ingest",
-        "source": APPLE_SOURCE,
-        "source_label": SOURCE_LABELS.get(APPLE_SOURCE, APPLE_SOURCE),
+        # 显示最近一次真实上报的来源（Gadgetbridge / Health Connect / Apple 健康…），
+        # 没有记录时回落默认值，避免状态卡永远写死「Apple 健康」
+        "source": (last.source if last else APPLE_SOURCE),
+        "source_label": SOURCE_LABELS.get(last.source if last else APPLE_SOURCE, APPLE_SOURCE),
         "credential": ({
             "masked": cred.token_mask,
             "provider": cred.provider,

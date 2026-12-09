@@ -269,7 +269,8 @@ def remove_device(device_id: int, user: User = Depends(get_current_user),
 # iPhone 快捷指令读 Apple 健康后定时 POST 到这里，与 ZIP 导入 / 蓝牙直连并存。
 # 免登录靠专用令牌（不是 JWT，不会 7 天过期）；令牌明文 AES-GCM 加密存储，
 # 每次成功上报滑动续期，凭据临期后台自动刷新；来源用 source=apple_health 区分。
-_AUTO_SOURCES = ("apple_health", "health_connect", "xiaomi_healthkit")
+# gadgetbridge = 安卓 Gadgetbridge + Termux 同步器定时上报（band-sync/band_ingest.py）
+_AUTO_SOURCES = ("apple_health", "health_connect", "xiaomi_healthkit", "gadgetbridge")
 _CONTROL_KEYS = {"sync_token", "source", "metrics", "battery", "device_id", "token"}
 _METRIC_FIELDS = {
     "steps", "distance_km", "calories", "active_minutes", "floors",
@@ -283,12 +284,13 @@ _METRIC_FIELDS = {
 def ingest_metrics(body: dict = Body(...),
                    x_sync_token: str | None = Header(None, alias="X-Sync-Token"),
                    db: Session = Depends(get_db)):
-    """免登录上报入口（iPhone 快捷指令 / Apple 健康专用）。
+    """免登录上报入口（手机侧自动同步器专用）。
 
+    来源 source 支持：apple_health / health_connect / xiaomi_healthkit / gadgetbridge。
     请求体可以是单条：
       {"sync_token": "...", "steps": 8600, "sleep_minutes": 438, "calories": 210}
     也可以批量：
-      {"sync_token": "...", "metrics": [{...}, {...}]}
+      {"sync_token": "...", "metrics": [{...}, {...}], "battery": 88}
     不传 metric_date 就按服务器当天入库；同一天重复推送覆盖更新，不会产生重复行。
     """
     started = datetime.now()

@@ -609,7 +609,7 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
         </div>
         <div class="sync-stat">
           <span class="k">数据来源</span>
-          <b>{{ syncInfo?.source_label || 'Apple 健康' }}</b>
+          <b>{{ syncInfo?.source_label || '手机侧同步' }}</b>
         </div>
         <div class="sync-stat">
           <span class="k">近 7 天</span>
@@ -628,7 +628,7 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
       </div>
 
       <div class="sync-actions">
-        <el-button type="primary" size="small" @click="openSyncConfig">配置 iPhone 快捷指令</el-button>
+        <el-button type="primary" size="small" @click="openSyncConfig">配置同步令牌</el-button>
         <el-button size="small" :loading="syncBusy" @click="runSyncDemo">演示一次同步</el-button>
         <el-button size="small" plain :icon="Refresh" @click="loadSyncStatus" />
       </div>
@@ -877,6 +877,8 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
                width="92%" style="max-width:560px">
       <el-alert type="info" :closable="false" show-icon class="sync-setup-tip"
                 title="iPhone 用「快捷指令」读取 Apple 健康，定时把步数/睡眠/心率 POST 到本项目；不用再手动导出 ZIP。" />
+      <el-alert type="success" :closable="false" show-icon class="sync-setup-tip"
+                title="安卓 Gadgetbridge 用户：用下面同样的「上报地址 + 同步令牌」填进 Termux 同步器配置即可，来源会自动显示为 Gadgetbridge 手环直连上报。" />
 
       <div class="setup-row">
         <span class="setup-label">① 上报地址（POST）</span>
