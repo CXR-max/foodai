@@ -9,20 +9,20 @@
 |---|---|
 | 应用名 | 识膳智行 |
 | 包名（applicationId） | `com.shishanzhixing.app` |
-| 版本 | `1.0.1`（versionCode 2，纸绿极简启动页） |
+| 版本 | `1.0.2`（versionCode 3，纸绿极简启动页 + 新版注册页） |
 | 最低系统 | Android 7.0（minSdk 24） |
 | 编译 / 目标 SDK | 36 |
 | 图标 / 启动页 | 纸绿渐变 + 餐盘嫩芽 Logo（`frontend/android/app/src/main/res`） |
 | 打包方式 | Capacitor 8（`frontend/capacitor.config.ts`），含 `@capacitor/app` 返回键适配 |
-| 当前安装包 | `release/识膳智行-v1.0.1.apk`（约 15 MB，APK Signature Scheme v2 已签名） |
-| 当前包 SHA-256 | `4b6a8c2f48af3f24ae9698f7aff7a192749c8e99d5b5057ed32a070ad2a7f939` |
+| 当前安装包 | `release/识膳智行-v1.0.2.apk`（约 15 MB，APK Signature Scheme v2 已签名） |
+| 当前包 SHA-256 | `68e1bb577ccd74e6943d742189770379d7014d5150ecffcca67d8884d387fed2` |
 
 ## 2. 给别人的安装与使用（同一 Wi-Fi，A 方案）
 
 1. 把你的电脑和对方手机连到**同一个 Wi-Fi**。
 2. 电脑启动后端（必须监听 `0.0.0.0`，让局域网能访问）：`cd backend && ./.venv/Scripts/python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000`
 3. Windows 防火墙放行 TCP **8000** 端口（首次启动时弹窗选「允许」，或手动加入站规则）。
-4. 把 `release/识膳智行-v1.0.1.apk` 发给对方（微信 / QQ / 网盘均可），对方点开并允许「安装未知来源应用」。
+4. 把 `release/识膳智行-v1.0.2.apk` 发给对方（微信 / QQ / 网盘均可），对方点开并允许「安装未知来源应用」。
 5. 打开 App：默认已内置打包时填写的服务器地址（本次为 `http://192.168.1.121:8000`，对应 `.../api`）。
    - 如果电脑 IP 变了或换了网络：在登录页点底部 **服务器设置**，填 `电脑IP:8000`（只填 `IP:端口` 即可，会自动补全 `http://` 和 `/api`），可先点「测试连接」，再「保存并连接」。
    - 对方手机浏览器也能先访问 `http://电脑IP:8000/docs` 验证网络是否通。
