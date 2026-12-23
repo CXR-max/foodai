@@ -23,7 +23,7 @@ from typing import Any
 
 from ortools.sat.python import cp_model
 
-from app.services import food_layers, nutrition, nutrition_check, plan_targets
+from app.services import food_layers, food_text, nutrition, nutrition_check, plan_targets
 from app.services.llm import foods_data
 from app.services.llm.schemas import (
     PlanDay, PlanExercise, PlanMeal, PlanMealItem, PlanResult,
@@ -465,6 +465,9 @@ def _meal_pool(
     现在没有该字段时按宝塔层推断餐次，可食状态不对（生米、生肉）才剔除。
     """
     exclude = [str(item).strip() for item in (exclude_foods or []) if str(item).strip()]
+    # 食材库大半是繁体菜名（台灣食藥署），用户说的「虾」「鱿鱼」直接 in 匹配会全部落空。
+    # 归一化后再比一次，繁简、空格、括号差异都能对上；原串匹配保留给带符号的词。
+    exclude_norm = [food_text.normalize_name(item) for item in exclude]
     pool: list[dict] = []
     for food in foods_data.load_foods():
         if _is_seasoning(food) or not _is_usable(food):
@@ -474,6 +477,9 @@ def _meal_pool(
         if exclude:
             text = f"{food.get('name') or ''} {_food_text(food)}"
             if any(keyword in text for keyword in exclude):
+                continue
+            text_norm = food_text.normalize_name(text)
+            if any(key and key in text_norm for key in exclude_norm):
                 continue
         if _is_blocked(food, restrictions):
             continue

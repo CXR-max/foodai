@@ -91,3 +91,20 @@ def apply_to_ctx(ctx: dict, measured: dict) -> dict:
     }
     logger.info("目标计算使用体检实测值：%s", ctx["checkup_basis"])
     return ctx
+
+
+def enrich_ctx(ctx: dict, db: Session, user_id: int) -> dict:
+    """体检 → 方案上下文的总入口：L1 实测值 + L2 膳食规则。
+
+    L1 只改「拿什么体重算」，L2 才改「排什么菜」。两层都失败也不能影响方案生成，
+    所以各自兜住异常——体检数据是加分项，不是生成的前置条件。
+    """
+    apply_to_ctx(ctx, latest_measured(db, user_id))
+    try:
+        from app.services import checkup_diet_rules  # 局部导入，避免模块级循环
+
+        payload = checkup_diet_rules.for_user(db, user_id, ctx.get("gender"))
+        checkup_diet_rules.apply_to_ctx(ctx, payload)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("体检膳食规则未能并入，按无规则生成：%s", e)
+    return ctx

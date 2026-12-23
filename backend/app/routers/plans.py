@@ -403,11 +403,9 @@ def build_profile_ctx(
         ctx["dietary_restrictions"] = data.dietary_restrictions
     if data.exercise_preferences is not None:
         ctx["exercise_preferences"] = data.exercise_preferences
-    # 体检实测值优先于档案自报（体重/体脂/基础代谢），见 services/checkup_constraints.py
+    # 体检 → 方案：L1 实测值覆盖目标，L2 化验项决定排除食材/饮水加量
     if db is not None:
-        checkup_constraints.apply_to_ctx(
-            ctx, checkup_constraints.latest_measured(db, profile.user_id)
-        )
+        checkup_constraints.enrich_ctx(ctx, db, profile.user_id)
     # 七项区间一并带进上下文：提示词只给总热量时，模型会按「高蛋白低碳」自由发挥
     # （实测蛋白顶到 3.3 g/kg、脂肪占 50% 能量），复核必然越界、整份方案被拒。
     ctx["targets"] = plan_targets.build_targets(ctx)
