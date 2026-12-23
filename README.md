@@ -71,8 +71,8 @@ python -m venv .venv
 # 首次：迁移 + 种子数据 + 200 道菜谱 + 激活默认菜系（幂等，可重复执行）
 ./.venv/Scripts/python.exe seed_all.py
 
-# 启动（热重载）
-./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --port 8000
+# 启动（热重载；0.0.0.0 让同一 Wi-Fi 下的手机 / App 也能访问）
+./.venv/Scripts/python.exe -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 - 接口文档：<http://localhost:8000/docs>
@@ -103,6 +103,21 @@ Ollama 没启动时，文字请求会自动切云端（需配置 `CLOUD_API_KEY`
 ### 4. VSCode 任务
 
 `.vscode/tasks.json` 已预置任务：`Ctrl+Shift+P` → **Tasks: Run Task** → 选择「后端: 启动 FastAPI」「前端: 启动 Vite」「环境: 初始化（首次）」「测试: 端到端 e2e」等。
+
+### 5. Android App（可选，Capacitor 混合应用）
+
+用 Capacitor 把 `frontend/dist` 打进 Android WebView 壳，生成可发给别人安装的 APK；App 内可设置后端地址，适合手机演示。
+
+```powershell
+cd frontend
+$env:VITE_DEFAULT_SERVER = "http://<电脑局域网IP>:8000"   # 别人装上默认连这里
+npm run build
+npx cap sync android
+cd android
+.\gradlew.bat assembleRelease   # 需 JDK 21 + Android SDK 36
+```
+
+APK 产物在 `frontend/android/app/build/outputs/apk/release/app-release.apk`。服务器地址、签名、防火墙与分发注意事项见 [docs/android-app.md](docs/android-app.md)。
 
 ## 模型配置（`backend/.env`，不提交）
 
@@ -188,6 +203,8 @@ foodai/
 │   │   ├── styles/          # 全局样式、社区样式、移动端统一皮肤
 │   │   ├── api/ stores/ router/ utils/ composables/
 │   │   └── main.ts
+│   ├── android/             # Capacitor Android 原生工程（Manifest / 图标 / 签名配置）
+│   ├── capacitor.config.ts  # 混合 App 打包配置
 │   └── public/              # favicon、MediaPipe 人脸模型资源
 ├── scripts/                 # 数据图生成、密钥扫描、校验与模拟工具
 ├── docs/                    # 部署、设计文档、架构图与截图
@@ -216,6 +233,7 @@ CI（GitHub Actions）在 push / PR 时自动执行以上检查，见 [.github/w
 | [backend/README.md](backend/README.md) | 后端结构、接口与脚本说明、模型配置、积分规则 |
 | [frontend/README.md](frontend/README.md) | 前端结构、页面清单、主题与移动端适配约定 |
 | [docs/deployment.md](docs/deployment.md) | 本机部署、端口、常见问题、数据重建 |
+| [docs/android-app.md](docs/android-app.md) | Android 混合 App 打包、服务器设置、签名与分发说明 |
 | [backend/app/data/SOURCES.md](backend/app/data/SOURCES.md) | 营养数据来源、许可、导入与扩容流程 |
 | [docs/运动板块-领地跑玩法与实现方案.md](docs/运动板块-领地跑玩法与实现方案.md) | 领地跑规则评审、规则 v1.0、网格/闭环/衰减算法与分期 |
 | [docs/运动板块-KYRO对标与改进建议.md](docs/运动板块-KYRO对标与改进建议.md) | 对标韩国 KYRO：规则差异、P0/P1/P2 改进与数值建议 |

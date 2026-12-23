@@ -6,13 +6,15 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import router from '@/router'
+import { getApiBase, isNativeApp } from '@/utils/serverConfig'
 
 /**
  * 接口前缀。
  * - Web / 开发：默认 '/api'，由 Vite 代理转发到后端
- * - 手机 App（Capacitor）：构建时注入 VITE_API_BASE=http://192.168.x.x:8000/api
+ * - 手机 App（Capacitor）：读取 App 内「服务器设置」（localStorage），
+ *   没设置过就用构建时注入的 VITE_DEFAULT_SERVER / VITE_API_BASE
  */
-const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) || '/api'
+const API_BASE = getApiBase()
 
 /**
  * 后端根地址（去掉 /api 后缀）。
@@ -50,6 +52,12 @@ http.interceptors.response.use(
       localStorage.removeItem('token')
       ElMessage.warning('请重新登录')
       router.push('/login')
+    } else if (!error.response) {
+      // 网络不通 / 后端没开 / App 里服务器地址不对：给明确指引
+      const msg = isNativeApp()
+        ? '连不上服务器，请确认电脑后端已启动，并点登录页「服务器设置」检查地址'
+        : '无法连接后端服务，请确认后端已启动'
+      ElMessage.error(msg)
     } else {
       // detail 可能是字符串，也可能是 pydantic 校验错误数组
       const msg = typeof detail === 'string' ? detail : '请求失败，请稍后再试'

@@ -36,9 +36,9 @@ cd ..
 用两个终端分别启动后端和前端：
 
 ```powershell
-# 终端 1：后端（热重载）
+# 终端 1：后端（热重载；0.0.0.0 让同一 Wi-Fi 下的手机 / App 也能访问）
 cd backend
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 # 终端 2：前端
 cd frontend

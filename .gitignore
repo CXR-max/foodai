@@ -94,7 +94,10 @@ frontend/android/app/src/main/res/xml/config.xml
 # 签名文件：泄露等于别人能冒充你发布应用，绝不入库
 *.jks
 *.keystore
+frontend/android/keystore.properties
 frontend/android/app/release/
+# 打包好的 APK（本地分发用，不入库）
+release/
 
 # 数据库快照备份与临时导出
 backend/foodai.db.bak-*

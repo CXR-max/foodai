@@ -27,6 +27,9 @@ PATTERNS = [
 # 模板/占位符，放过
 ALLOW = re.compile(r"merged|get\(|\bxxx|your|example|示例|placeholder|<|>|\{|\}|\.\.\.|change|replace", re.IGNORECASE)
 
+# 十六进制串的误报场景：官网 URL 里的 commit 哈希、README/文档里的 SHA-256 校验和
+HEX_ALLOW = re.compile(r"https?://|sha-?256|sha-?1|md5|checksum|校验", re.IGNORECASE)
+
 # 文件名本身就不该进仓库（只针对配置/证书类扩展名，避免误伤 check_secrets.py 这种代码文件）
 FORBIDDEN_NAMES = re.compile(
     r"(^|/)\.env($|\.)|\.pem$|\.key$|\.p12$|\.pfx$|(^|/)auth\.json$|(^|/)credentials[^/]*\.json$|(^|/)secrets[^/]*\.json$",
@@ -76,6 +79,8 @@ def main() -> int:
                 continue
             for pattern, label in PATTERNS:
                 if pattern.search(line):
+                    if "十六进制" in label and HEX_ALLOW.search(line):
+                        continue
                     problems.append(f"{path}:{lineno} 疑似{label}：{line.strip()[:80]}")
                     break
 

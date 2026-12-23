@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">识膳智行</string>
+    <string name="title_activity_main">识膳智行</string>
+    <string name="package_name">com.shishanzhixing.app</string>
+    <string name="custom_url_scheme">com.shishanzhixing.app</string>
+</resources>

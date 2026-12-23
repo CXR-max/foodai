@@ -20,8 +20,12 @@ class Settings(BaseSettings):
     JWT_EXPIRE_DAYS: int = 7                        # token 有效期（天）
 
     # ---- 跨域白名单（逗号分隔）----
-    # 开发默认本机前端；部署到域名/手机 App 时改 .env 的 CORS_ORIGINS，不用改代码
-    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    # 开发默认本机前端；部署到域名时改 .env 的 CORS_ORIGINS，不用改代码
+    # 后两个（http://localhost / https://localhost / capacitor://localhost）给手机 App 壳用
+    CORS_ORIGINS: str = (
+        "http://localhost:5173,http://127.0.0.1:5173,"
+        "http://localhost,https://localhost,capacitor://localhost"
+    )
 
     # ---- 数据库：固定为 backend/foodai.db 绝对路径 ----
     # 用绝对路径的原因：不管从哪个目录启动 uvicorn/alembic，都指向同一个库文件
