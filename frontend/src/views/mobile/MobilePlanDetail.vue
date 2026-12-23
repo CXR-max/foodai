@@ -23,6 +23,13 @@ const review = ref<PlanReview | null>(null)
 const openDays = ref<Set<number>>(new Set([1]))
 const busy = ref(false)
 
+// ---- 已调整：哪天被系统改过，只打一个词，点开不解释 ----
+function adaptedOf(day: PlanDay) {
+  const a = day.day_flags?.adapted
+  if (!a || a.reverted) return null
+  return a
+}
+
 const targets = computed(() => plan.value?.targets || {})
 const days = computed(() => plan.value?.days || [])
 const todayStr = fmt(new Date())
@@ -60,6 +67,8 @@ function exercisesOf(day: PlanDay): PlanExercise[] {
 function adjustText(day: PlanDay): string {
   const replan = day.day_flags?.replanned
   const adapted = day.day_flags?.adapted
+  // 撤销后就不能再说「这天调过」——否则卡片写着调过、内容却是原方案，自相矛盾
+  if (adapted?.reverted) return ''
   const info = replan || day.day_flags?.adjusted
   if (!info) {
     // 动态调整留痕：没有重排细节时，也要说清「按什么改的」
@@ -70,6 +79,11 @@ function adjustText(day: PlanDay): string {
     .filter((c) => c.to)
     .slice(0, 3)
     .map((c) => `${c.meal}${c.from ? `${c.from}→${c.to}` : `加了${c.to}`}`)
+  // 卡片上只留一句结论，具体换了哪道菜在「本次调整了什么」里看
+  if (replan && adapted) {
+    const meals = Array.from(new Set((info.changed || []).map((c) => c.meal).filter(Boolean)))
+    return meals.length ? `按新区间重排：${meals.join('、')}已换菜` : '按新区间重排，菜量已调整'
+  }
   // 理由跟事实走：处置重排和动态调整各有自己的原因，别写死「因前面几天超了」
   const head = replan
     ? (replan.reason || '这天已按新目标重排')
@@ -79,6 +93,16 @@ function adjustText(day: PlanDay): string {
 
 function shortDate(d?: string) {
   return d ? d.slice(5).replace('-', '/') : ''
+}
+
+/**
+ * 顶上这个数要和「区间」同一个口径。
+ * nutrition.calories 含全日烹调油（求解器卡区间时就是含油的），
+ * estimated_calories 只加菜、少 225 kcal——用它会出现
+ * 「区间 1800~1950，这天只有 1567」这种自己打自己的页。
+ */
+function dayCalories(day: PlanDay) {
+  return Math.round(day.nutrition?.calories || day.estimated_calories || 0)
 }
 
 async function load() {
@@ -468,10 +492,10 @@ onMounted(async () => {
           </div>
           <p v-if="!review.final" class="review-tip">
             <template v-if="plan?.phase === 'scheduled'">
-              这份方案 {{ plan.start_date }} 才开始，还没进入执行期；到点后自动接手，期间仍按「进行中」那份执行。
+              {{ plan.start_date }} 开始，期间仍按进行中那份执行。
             </template>
             <template v-else>
-              方案还在进行中，这里只显示进度；停用（归档）后会给这一期算最终评价，并留在「历史方案」里。
+              停用后给出这一期的最终评价。
             </template>
           </p>
 
@@ -534,12 +558,7 @@ onMounted(async () => {
             <span class="t-unit">天</span>
           </div>
         </div>
-        <p class="target-note">
-          区间口径：热量 -10%~+5%（训练日上限按额外消耗的 40% 回补）；蛋白按下限~上限；
-          饮水体重×30~×40 ml；睡眠 7~9 h；运动消耗下限取热量缺口的 50%，上限为 1.8 倍。
-          打卡判定用区间 + 浮动容忍（热量 ±5%、饮水 -10%、睡眠 -0.5h、运动 -15%），
-          落在容忍内也算达标，不会因为差一点判失败。
-        </p>
+        <p class="target-note">区间是推荐范围，落在容差内也算达标。</p>
 
         <!-- 超限处理偏好：改菜后热量超上限时，弹窗默认选中哪一项 -->
         <div class="policy-card">
@@ -561,11 +580,11 @@ onMounted(async () => {
           <p class="policy-hint">
             {{
               overLimitPolicy === 'ask'
-                ? '每次超限都弹窗问你，不自动改动。'
+                ? '超限时问你一次，不自动改。'
                 : overLimitPolicy === 'portion'
-                  ? '弹窗默认「按比例缩份量」，主食与菜等比减量。'
-                  : '弹窗默认「加运动抵消」，把多出的热量折算成当天运动时长。'
-            }}弹窗仍会出现，可以临时改别的处理方式。
+                  ? '默认按比例缩份量，菜等比减量。'
+                  : '默认加运动抵消，折算成当天时长。'
+            }}
           </p>
         </div>
       </section>
@@ -576,9 +595,10 @@ onMounted(async () => {
           <div class="day-head" @click="toggle(day.day_index)">
             <div class="day-info">
               <b>第 {{ day.day_index }} 天 · {{ day.theme || '—' }}</b>
-              <span>{{ shortDate(day.date) }} · {{ Math.round(day.estimated_calories || 0) }} kcal</span>
+              <span>{{ shortDate(day.date) }} · {{ dayCalories(day) }} kcal</span>
             </div>
             <div class="day-right">
+              <span v-if="adaptedOf(day)" class="day-adapt">已调整</span>
               <el-tag v-if="day.targets?.is_training_day === false" size="small" type="info" effect="plain">恢复日</el-tag>
               <span class="chev">{{ openDays.has(day.day_index) ? '收起' : '展开' }}</span>
             </div>
@@ -752,6 +772,8 @@ onMounted(async () => {
     </el-drawer>
 
     <!-- 换一道 -->
+    <!-- 哪天被系统调整过，只在卡片上留一个词；不弹窗、不解释 -->
+
     <el-dialog v-model="swapOpen" title="换一道" width="88%" align-center>
       <p v-if="swapTarget" class="swap-tip">
         「{{ swapTarget.name }}」热量相近的替换（同餐段，±20%）
@@ -811,6 +833,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.day-adapt {
+  padding: 0 6px; border-radius: 5px; background: #eef3e2;
+  color: #55781f; font-size: 10.5px; font-weight: 600; line-height: 18px;
+}
+
 /* ============ 设计 token（与日程 / 运动 / 我的页同一套，仅本页作用域） ============ */
 .detail {
   --paper: #f0f7de;

@@ -46,6 +46,16 @@ from app.models.food import (
     FoodRelation,
     ImportBatch,
 )
+# 社区：帖子 / 点赞 / 评论 / 好友申请 / 会话消息
+from app.models.community import (
+    Comment,
+    CommentLike,
+    Conversation,
+    FriendRequest,
+    Message,
+    Post,
+    PostLike,
+)
 
 __all__ = [
     "User", "HealthProfile", "Recognition", "FoodRecord",
@@ -62,4 +72,6 @@ __all__ = [
     "DeviceSyncCredential", "DeviceSyncRun",
     "Food", "FoodAlias", "FoodRelation", "FoodIngredient",
     "FoodRecipe", "FoodRecipeItem", "ImportBatch",
+    "Post", "PostLike", "Comment", "CommentLike",
+    "FriendRequest", "Conversation", "Message",
 ]

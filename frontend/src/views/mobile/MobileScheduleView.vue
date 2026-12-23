@@ -6,7 +6,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import * as checkinApi from '@/api/checkin'
-import type { CheckInItem, DayStat } from '@/api/checkin'
+import type { CheckInAdapted, CheckInItem, DayStat } from '@/api/checkin'
 import * as dayApi from '@/api/day'
 import * as planApi from '@/api/plan'
 import * as wellnessApi from '@/api/wellness'
@@ -28,6 +28,8 @@ function fmt(d: Date) {
 const today = fmt(new Date())
 const selected = ref(today)
 const items = ref<CheckInItem[]>([])
+/** 这天的方案被系统调整过（撤销后后端会给 null，标记自动消失） */
+const dayAdapted = ref<CheckInAdapted | null>(null)
 const summary = ref<DaySummary | null>(null)
 
 // 目标依据：基础代谢是算出来的（公式）还是体检测出来的，用户有权知道
@@ -224,51 +226,33 @@ const portionText = computed(() => {
   return `${bits.join('、')}——${tail}`
 })
 
-// ---- 后续调整：系统这轮把后面几天改成了什么样（已生效就能撤销）----
-const nextPlan = computed(() => summary.value?.next_plan || null)
-const nextActions = computed(() => nextPlan.value?.actions || [])
-const nextDays = computed(() => Array.from(new Set(nextActions.value.map((a) => a.day))))
-const revertingAll = ref(false)
-
-/** 同一条动作会落在好几天上（「明后两天各下调」），按动作合并成一行，别重复三遍 */
-const groupedActions = computed(() => {
-  const merged = new Map<string, { days: string[]; action: string; reason: string }>()
-  for (const a of nextActions.value) {
-    const hit = merged.get(a.action)
-    if (hit) {
-      if (!hit.days.includes(a.day)) hit.days.push(a.day)
-    } else {
-      merged.set(a.action, { days: [a.day], action: a.action, reason: a.reason })
-    }
-  }
-  return Array.from(merged.values())
-})
-
-function dayShort(d: string) {
-  return (d || '').slice(5).replace('-', '/')
-}
-
-function dayRange(days: string[]) {
-  if (!days.length) return ''
-  if (days.length === 1) return dayShort(days[0])
-  return `${dayShort(days[0])}–${dayShort(days[days.length - 1])}`
-}
-
-const nextOpen = ref(false)
-const nextSummary = computed(() => groupedActions.value.map((a) => a.action).join(' · '))
-/** 调整有时从今天就开始（饮水/运动当天生效），说「后 3 天」会让人以为今天没改 */
-const nextDayLabel = computed(() => {
-  const days = nextDays.value
-  if (!days.length) return ''
-  return days[0] === selected.value ? `今起 ${days.length} 天` : `后 ${days.length} 天`
-})
+// ---- 后续调整：系统这轮改了哪几天 ----
+// 页面不再展开「为什么/依据」，动作方向只用于去重（同一件事不重复给处置按钮）；
+// 哪几天被打过标记，由打卡接口的 adapted 字段直接返回
+const nextActions = computed(() => summary.value?.next_plan?.actions || [])
 
 // ---- 待处置偏离：只有「系统真能替你做点什么」才占位置 ----
 // 九项体检已经说了缺多少、现在做什么；这里只补可点的动作，和「关掉提醒」的出口。
 type DevGroup = dayApi.DayState['deviations'][number]
 const NON_ACTION_KINDS = new Set(['no_action', 'fix_plan', 'ask_reason'])
+/** 系统这轮已经自动处理过的方向：同一件事不再给一排手动处置，否则两个方案互相打脸 */
+const adaptedFields = computed(() => {
+  const set = new Set<string>()
+  for (const a of nextActions.value) set.add(a.field)
+  return set
+})
+const NUTRIENT_FIELD: Record<string, string> = {
+  calorie: 'diet', protein: 'diet', fat: 'diet', carb: 'diet',
+  fiber: 'diet', sodium: 'diet', sugar: 'diet',
+  water: 'water', sleep: 'sleep', exercise: 'exercise',
+}
+function autoHandled(nutrient?: string | null) {
+  const field = NUTRIENT_FIELD[nutrient || '']
+  return !!field && adaptedFields.value.has(field)
+}
 const actionGroups = computed(() =>
-  openDeviations.value.filter((g) => g.options.some((o) => !NON_ACTION_KINDS.has(o.kind))))
+  openDeviations.value.filter((g) => g.options.some((o) => !NON_ACTION_KINDS.has(o.kind))
+    && !autoHandled(g.deviation.nutrient)))
 /** 已经在体检清单 / 结构行里讲过的指标，不许再冒一句「这次不用处理」——同一件事说两遍还互相打脸 */
 const coveredKeys = computed(() => {
   const rows = new Set<string>()
@@ -284,7 +268,8 @@ const minorGroups = computed(() =>
   openDeviations.value.filter(
     (g) =>
       !g.options.some((o) => !NON_ACTION_KINDS.has(o.kind)) &&
-      !coveredKeys.value.has(g.deviation.nutrient || ''),
+      !coveredKeys.value.has(g.deviation.nutrient || '') &&
+      !autoHandled(g.deviation.nutrient),
   ),
 )
 const minorNames = computed(() =>
@@ -319,22 +304,6 @@ function nutrientUnit(nutrient?: string) {
   if (nutrient === 'calorie') return ' kcal'
   if (nutrient === 'sodium') return ' mg'
   return ' g'
-}
-
-/** 一次撤销这轮调整涉及的所有天：只撤一天会让后面几天的目标对不上 */
-async function doRevertAll() {
-  revertingAll.value = true
-  try {
-    for (const d of nextDays.value) {
-      await wellnessApi.revertAdapt(d)
-    }
-    ElMessage.success('已撤销这次自动调整，方案恢复原样')
-    await load()
-  } catch {
-    /* 拦截器已提示 */
-  } finally {
-    revertingAll.value = false
-  }
 }
 
 // ---- 偏离处置 / 当日模式 ----
@@ -409,23 +378,6 @@ async function doRecalc() {
   }
 }
 
-// ---- 动态调整卡片：系统自动改了方案什么（改了什么/为什么 + 一键撤销）----
-// 与「超限应对」分开：那是用户选的处置，这是系统自己做的调整，要透明可回滚
-const adaptApplied = computed(() => summary.value?.adapt?.applied || [])
-const revertingDay = ref<string | null>(null)
-async function doRevert(day: string) {
-  revertingDay.value = day
-  try {
-    await wellnessApi.revertAdapt(day)
-    ElMessage.success('已撤销该天的动态调整，方案恢复原样')
-    await load()
-  } catch {
-    /* 拦截器已提示 */
-  } finally {
-    revertingDay.value = null
-  }
-}
-
 async function load() {
   loading.value = true
   try {
@@ -436,6 +388,7 @@ async function load() {
       wellnessApi.getSleep(selected.value),
     ])
     items.value = day.items
+    dayAdapted.value = day.adapted || null
     summary.value = sum
     water.value = w
     sleep.value = s.sleep
@@ -1043,24 +996,8 @@ onMounted(() => {
               <button class="ck-link" :disabled="dismissing" @click="dismissMinor">知道了</button>
             </p>
 
-            <!-- 后续调整：一句话摘要就够，原因点开再看；已生效才给撤销 -->
-            <div v-if="nextActions.length" class="ck-next">
-              <div class="ck-next-head" @click="nextOpen = !nextOpen">
-                <span class="ck-check">✓</span>
-                <b class="ck-next-label">{{ nextPlan?.applied ? `${nextDayLabel}已调整` : `准备调整${nextDayLabel}` }}</b>
-                <span class="ck-next-tools">
-                  <span class="ck-caret">{{ nextOpen ? '收起' : '为什么' }}</span>
-                  <span v-if="nextPlan?.applied" class="ck-caret danger" @click.stop="doRevertAll">撤销</span>
-                </span>
-              </div>
-              <p class="ck-next-text">{{ nextSummary }}</p>
-              <div v-if="nextOpen" class="ck-next-why">
-                <p v-for="(a, i) in groupedActions" :key="i">
-                  <b>{{ dayRange(a.days) }} · {{ a.action }}</b>——{{ a.reason }}
-                </p>
-                <p v-for="(n, i) in nextPlan?.notes || []" :key="'n' + i">{{ n }}</p>
-              </div>
-            </div>
+            <!-- 系统改过方案的那几天，在任务卡头部给一个标记就够了；
+                 调整理由与依据属于汇报材料，不进这一屏 -->
 
             <!-- 全部指标：数字和区间都在这里，默认收起，不跟上面的结论抢版面 -->
             <div class="mx-toggle" @click="metricsOpen = !metricsOpen">
@@ -1077,9 +1014,7 @@ onMounted(() => {
               <p v-if="summary?.intake?.estimated" class="mx-foot">
                 {{ summary.intake.note }}，记下实际吃了什么会更准。
               </p>
-              <p class="mx-foot">
-                区间为推荐值；黄色=在浮动容忍内也算达标，红色=明显偏离。口径见「计划 → 每日目标」。
-              </p>
+              <p class="mx-foot">黄色在容差内也算达标，红色是明显偏离。</p>
             </div>
           </div>
         </div>
@@ -1129,6 +1064,7 @@ onMounted(() => {
                   @click="pickDate(c.date)"
                 >
                   <span class="cc-day">{{ c.day || '' }}</span>
+                  <i v-if="c.stat?.adapted" class="cc-adapt" title="已调整"></i>
                   <span v-if="c.day && c.stat?.total" class="cc-num">{{ c.stat.done }}/{{ c.stat.total }}</span>
                 </button>
               </div>
@@ -1175,8 +1111,11 @@ onMounted(() => {
       <!-- ===== 今日任务（时间轴） ===== -->
       <section class="card">
         <div class="card-head">
-          <h2>今日任务</h2>
-          <span v-if="items.length" class="head-tag">{{ doneCount }}/{{ totalCount }} · 点圆圈打卡</span>
+          <div class="ch-left">
+            <h2>今日任务</h2>
+            <span v-if="dayAdapted" class="tk-adapt">已调整</span>
+          </div>
+          <span v-if="items.length" class="head-tag">{{ doneCount }}/{{ totalCount }}</span>
         </div>
 
         <div v-if="loading" class="skeleton">
@@ -1330,7 +1269,7 @@ onMounted(() => {
         <h2>今日指标明细</h2>
         <span class="head-tag">{{ bandOkCount }}/{{ bands.length }} 达标</span>
       </div>
-      <p class="sheet-tip">区间为推荐值，落在浅色段内即达标；口径见「计划 → 每日目标」，超限可在计划详情里改餐或加运动。点空白处关闭。</p>
+      <p class="sheet-tip">落在浅色段内即达标；超限可改餐或加运动。</p>
       <!-- 目标从哪来的：体检测过的基础代谢优先，否则是公式估算 -->
       <div v-if="prescription?.bmr" class="basis-line">
         <span class="bl-label">基础代谢</span>
@@ -1360,22 +1299,6 @@ onMounted(() => {
 
         <!-- 结算时点：为什么现在不判/还能做什么，先讲清楚再看数字 -->
         <p v-if="settlementInfo" class="settle">{{ settlementInfo.message }}</p>
-
-        <!-- 动态调整：系统自动改了方案什么（每条带为什么，可单独撤销） -->
-        <div v-if="adaptApplied.length" class="adapt-wrap">
-          <div v-for="item in adaptApplied" :key="item.day" class="adapt-card">
-            <div class="adapt-head">
-              <span class="adapt-tag">方案已自动调整</span>
-              <span class="adapt-day">{{ item.day }}</span>
-              <button class="adapt-revert" :disabled="revertingDay === item.day" @click="doRevert(item.day)">
-                撤销
-              </button>
-            </div>
-            <p v-for="(r, i) in item.reasons" :key="i" class="adapt-reason">
-              <b>{{ r.action }}</b>——{{ r.reason }}
-            </p>
-          </div>
-        </div>
 
         <!-- 超限应对：每个选项都是算好的动作，点了才落地；「不处置」永远可选 -->
         <div v-if="openDeviations.length" class="disp-wrap">
@@ -1449,7 +1372,7 @@ onMounted(() => {
     <div class="sheet" :class="{ on: weightOpen }" role="dialog" aria-modal="true" aria-label="记体重">
       <div class="sheet-grab"></div>
       <h3>记体重</h3>
-      <p class="sheet-tip">每天第一次记录 +2 积分。体重会同时更新方案的热量与蛋白目标。</p>
+      <p class="sheet-tip">每天首次 +2 分，体重会更新方案目标。</p>
       <div class="sheet-body">
         <div class="field">
           <span>体重（kg）</span>
@@ -1523,7 +1446,7 @@ onMounted(() => {
     <div class="sheet" :class="{ on: modePickerOpen }" role="dialog" aria-modal="true" aria-label="今日特殊情况">
       <div class="sheet-grab"></div>
       <h3>今天有什么特殊情况？</h3>
-      <p class="sheet-tip">只影响今天的判定口径，明天自动恢复。不是找借口，是让标准符合现实。</p>
+      <p class="sheet-tip">只影响今天，明天自动恢复。</p>
       <div class="sheet-body">
         <div class="mode-list">
           <button v-for="m in dayApi.MODE_OPTIONS" :key="m.value" class="mode-item" @click="chooseMode(m.value)">
@@ -1706,6 +1629,17 @@ onMounted(() => {
   margin-bottom: 12px;
 }
 .card-head h2 { font-size: 15px; font-weight: 800; letter-spacing: -0.01em; }
+.ch-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* 系统调整过这天的方案：只要一个词，不解释为什么 */
+.tk-adapt {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #55781f;
+  background: #eef3e2;
+  border-radius: 4px;
+  padding: 1px 5px;
+  line-height: 1.5;
+}
 .head-tag { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 
 /* 主卡 5 项指标可点：点开「今日指标明细」抽屉 */
@@ -2330,6 +2264,7 @@ onMounted(() => {
 .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; margin-top: 4px; }
 .cal-cell {
   aspect-ratio: 1 / 1;
+  position: relative;
   border: none;
   border-radius: 11px;
   display: flex;
@@ -2346,6 +2281,16 @@ onMounted(() => {
 .cal-cell:active { transform: scale(0.93); }
 .cal-cell.empty { visibility: hidden; }
 .cc-day { font-size: 15px; font-weight: 600; line-height: 1.1; }
+/* 这天方案被系统调整过：一个小圆点，不写字不占位 */
+.cc-adapt {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #2b3a1c;
+}
 .cc-num { font-size: 9.5px; line-height: 1; opacity: 0.7; letter-spacing: -0.2px; }
 
 /* 状态色：整格填实色，颜色对比拉开，扫一眼能挑出没打满的日子 */
@@ -2574,6 +2519,41 @@ onMounted(() => {
 .ck-next-why { margin: 5px 0 0 12px; }
 .ck-next-why p { margin: 3px 0 0; font-size: 11px; line-height: 1.55; color: var(--muted); }
 .ck-next-why b { font-weight: 500; color: var(--ink-2); }
+
+/* 依据：规则号 + 等级 + 本次证据，一屏一条，不堆解释 */
+.ck-rule {
+  font-style: normal; margin-left: 4px; padding: 0 4px;
+  border-radius: 4px; background: rgba(43, 108, 176, 0.08);
+  color: #2b6cb0; font-size: 9.5px; letter-spacing: 0.2px;
+}
+.ck-basis-btn {
+  margin-top: 6px; padding: 0; border: 0; background: none;
+  font-size: 11px; color: #2b6cb0; text-decoration: underline; text-underline-offset: 2px;
+}
+.basis-sheet { max-height: 82vh; }
+.rule-card {
+  padding: 9px 0; border-bottom: 1px solid var(--line);
+}
+.rule-card:last-child { border-bottom: 0; }
+.rule-head { display: flex; align-items: baseline; gap: 6px; }
+.rule-head b { font-size: 12.5px; font-weight: 500; color: var(--ink); }
+.rule-head em { margin-left: auto; font-style: normal; font-size: 10px; color: var(--muted); }
+.rule-lv-row { display: flex; gap: 4px; margin-top: 4px; }
+.rule-lv {
+  padding: 0 5px; border-radius: 4px; font-size: 9.5px; line-height: 16px;
+  background: rgba(0, 0, 0, 0.04); color: var(--muted);
+}
+.rule-lv.guideline { background: rgba(59, 109, 17, 0.1); color: #3b6d11; }
+.rule-lv.derived { background: rgba(24, 95, 165, 0.1); color: #185fa5; }
+.rule-lv.calibrated { background: rgba(133, 79, 11, 0.1); color: #854f0b; }
+.rule-line { margin: 5px 0 0; font-size: 11px; line-height: 1.55; color: var(--ink-2); }
+.rule-line i {
+  font-style: normal; display: inline-block; width: 28px;
+  color: var(--muted); font-size: 10px;
+}
+.rule-ev { margin: 4px 0 0; font-size: 10.5px; line-height: 1.55; color: #185fa5; }
+.rule-basis { margin: 5px 0 0; font-size: 10.5px; line-height: 1.6; color: var(--muted); }
+.rule-adj { margin: 3px 0 0; font-size: 10px; color: var(--muted); }
 
 /* 全部指标：折叠的明细表 */
 .mx-toggle {

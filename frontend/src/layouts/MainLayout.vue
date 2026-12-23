@@ -83,7 +83,7 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshDot))
     </el-aside>
 
     <el-container>
-      <el-header class="header" :class="{ 'header-mobile': isMobile }">
+      <el-header v-if="!isMobile || !route.meta.immersive" class="header" :class="{ 'header-mobile': isMobile }">
         <!-- 手机：左上角汉堡，打开全量菜单抽屉 -->
         <el-button v-if="isMobile" :icon="MenuIcon" text class="menu-btn" @click="drawer = true" />
         <span class="title">{{ route.meta.title }}</span>
@@ -94,7 +94,7 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshDot))
           <el-button :icon="SwitchButton" circle size="small" @click="auth.logout()" title="退出登录" />
         </div>
       </el-header>
-      <el-main class="main" :class="{ 'main-mobile': isMobile }">
+      <el-main class="main" :class="{ 'main-mobile': isMobile, 'main-full': isMobile && route.meta.immersive }">
         <router-view />
       </el-main>
     </el-container>
@@ -119,8 +119,8 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshDot))
       </el-menu>
     </el-drawer>
 
-    <!-- 手机：底部 tabBar -->
-    <MobileTabBar v-if="isMobile" />
+    <!-- 手机：底部 tabBar（沉浸页如聊天/详情页自带返回，不显示） -->
+    <MobileTabBar v-if="isMobile && !route.meta.immersive" />
   </el-container>
 </template>
 
@@ -162,6 +162,12 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshDot))
   padding: 10px;
   /* 给底部 tabBar 留出位置，否则页面最后一行内容会被盖住 */
   padding-bottom: calc(70px + env(safe-area-inset-bottom, 0));
+}
+
+/* 沉浸页：App 顶栏与 tabBar 都不渲染，页面自己控制上下留白 */
+.main-full {
+  padding: 0;
+  padding-bottom: 0;
 }
 
 .drawer-logo {

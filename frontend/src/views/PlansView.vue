@@ -437,7 +437,7 @@ onMounted(async () => {
             <div class="day-head-info">
               <b style="font-size:16px">{{ day.theme || `第${day.day_index}天` }}</b>
               <el-tag size="small" type="info" style="margin-left:8px">{{ day.date }}</el-tag>
-              <el-tag size="small" style="margin-left:8px" effect="plain">全日约 {{ day.estimated_calories }} kcal</el-tag>
+              <el-tag size="small" style="margin-left:8px" effect="plain">全日约 {{ Math.round(day.nutrition?.calories || day.estimated_calories) }} kcal</el-tag>
             </div>
             <div class="day-head-actions">
               <el-button size="small" :disabled="generating" @click="openEdit(day)">✏️ 编辑这一天</el-button>
