@@ -338,6 +338,10 @@ def build_analysis(db: Session, user_id: int, today: date | None = None) -> dict
             "attention_count": 0,
             "sections": {},
             "compare": [],
+            "priority": {"items": [], "note": "", "attention_count": 0},
+            "trend": {"series": [], "report_count": 0},
+            "recheck": {"has_plan": False, "note": "导入一次体检后，会按异常项自动排复查。"},
+            "diet_summary": "",
             "profile": {"height_cm": height, "weight_kg": weight, "gender": gender},
         }
 
@@ -515,6 +519,14 @@ def build_analysis(db: Session, user_id: int, today: date | None = None) -> dict
             "status": status_of(item, n_val, gender, height) or "normal",
         })
 
+    # 优先级 / 多期趋势 / 复查提醒（局部导入，避免和 checkup_insight 循环引用）
+    from app.services import checkup_diet_rules, checkup_insight
+    diet_payload = checkup_diet_rules.for_user(db, user_id, gender)
+    priority = checkup_insight.build_priority(
+        last_m, gender, height, diet_payload.get("rules") or [])
+    trend = checkup_insight.build_trend(reports, gender)
+    recheck = checkup_insight.build_recheck(priority["items"], last_rep.check_date, today)
+
     return {
         "has_report": True,
         "type": ptype,
@@ -522,6 +534,10 @@ def build_analysis(db: Session, user_id: int, today: date | None = None) -> dict
         "chips": chips[:4],
         "report": summaries[-1],
         "reports": list(reversed(summaries)),
+        "priority": priority,
+        "trend": trend,
+        "recheck": recheck,
+        "diet_summary": diet_payload.get("summary") if diet_payload.get("applied") else "",
         "groups": ev["groups"],
         "metric_count": ev["metric_count"],
         "attention_count": ev["attention_count"],

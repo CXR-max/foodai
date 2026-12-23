@@ -25,6 +25,7 @@ from app.models.health_profile import HealthProfile
 from app.models.user import User
 from app.services import checkup_scan
 from app.services import checkups as svc
+from app.services import checkup_insight, plan_diet_swap
 from app.services.llm.base import LLMError
 from app.services.llm.provider import get_llm_provider
 from app.services.nutrition import calc_bmr
@@ -93,6 +94,36 @@ def get_catalog(user: User = Depends(get_current_user), db: Session = Depends(ge
 def get_analysis(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """日程页小卡和 /m/analysis 详情页共用一份分析"""
     return svc.build_analysis(db, user.id)
+
+
+@router.get("/checkups/plan-impact")
+def get_plan_impact(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """体检 → 方案，改了什么：一句话因果 + 规则行 + 实际替换的菜
+
+    单独一个接口，不并进 /checkups/analysis：这里要加载食材库，
+    日程页小卡不需要，别拖慢它。
+    """
+    profile = db.query(HealthProfile).filter(HealthProfile.user_id == user.id).first()
+    gender = profile.gender if profile else None
+    try:
+        from app.services import day_context
+        targets = day_context.targets_for_day(db, user.id, date.today())
+    except Exception:
+        targets = {}
+    return checkup_insight.build_diet_impact(
+        db, user.id, gender, water_target=int(targets.get("water_min_ml") or 0) or None)
+
+
+@router.post("/checkups/plan-impact/apply")
+def apply_plan_impact(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """把排除规则落到现有方案上：只换菜，不重排整周"""
+    profile = db.query(HealthProfile).filter(HealthProfile.user_id == user.id).first()
+    return plan_diet_swap.apply(db, user.id, profile.gender if profile else None)
+
+
+@router.post("/checkups/plan-impact/revert")
+def revert_plan_impact(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return plan_diet_swap.revert(db, user.id)
 
 
 @router.get("/checkups")

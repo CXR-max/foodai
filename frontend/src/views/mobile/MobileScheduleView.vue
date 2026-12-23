@@ -801,8 +801,32 @@ async function loadAnalysis() {
   }
 }
 
-function goAnalysis() {
-  router.push('/m/analysis')
+// 结论正文拆段：带单位的数字（92 g、4 天、7.2 kg、-4%）单独上色
+const anaParts = computed(() => {
+  const text = analysis.value?.headline || ''
+  if (!text) return [] as { t: string; hl: boolean }[]
+  const re = /([−-]?\d+(?:\.\d+)?\s*(?:g\/天|g|kg|ml|天|项|%))/g
+  const out: { t: string; hl: boolean }[] = []
+  let last = 0
+  for (const m of text.matchAll(re)) {
+    const at = m.index ?? 0
+    if (at > last) out.push({ t: text.slice(last, at), hl: false })
+    out.push({ t: m[0], hl: true })
+    last = at + m[0].length
+  }
+  if (last < text.length) out.push({ t: text.slice(last), hl: false })
+  return out
+})
+
+// chips 配色：偏高的作警示（橙）、已改善的作中性（白底描边）、其余淡黄
+function chipClass(text: string) {
+  if (/[−-]\s*\d|下降|降低|改善|减/.test(text)) return 'good'
+  if (/偏高|超标|超上限|不足|异常|缺乏/.test(text)) return 'warn'
+  return 'plain'
+}
+
+function goAnalysis(tab?: 'analysis' | 'import') {
+  router.push({ path: '/m/analysis', query: tab ? { tab } : {} })
 }
 
 // ---- 记体重（回写档案，方案目标会跟着变）----
@@ -1203,31 +1227,35 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- ===== 个人分析：只放一行结论，详情另开页 ===== -->
-      <section class="card ana" role="button" tabindex="0" @click="goAnalysis" @keydown.enter.prevent="goAnalysis">
-        <div class="card-head">
+      <!-- ===== 个人分析：结论卡，详情走「查看分析」弹层（5 个 tab） ===== -->
+      <section class="ana-card">
+        <div class="ana-top">
           <h2>个人分析</h2>
-          <span class="head-tag">
-            {{ analysis?.has_report ? '基于体检报告与近 30 天打卡' : '导入体检后按你的基线算' }}
-          </span>
+          <span v-if="analysis?.has_report && analysis.type" class="ana-badge">{{ analysis.type }}</span>
         </div>
+        <p class="ana-sub">
+          {{ analysis?.has_report ? '基于你的体检报告与近 30 天打卡' : '导入体检报告，按你的基线算' }}
+        </p>
 
         <template v-if="analysis?.has_report">
-          <div class="ana-type">{{ analysis.type }}</div>
-          <p class="ana-line">{{ analysis.headline }}</p>
+          <!-- 结论正文：带单位的数字单独上色，扫一眼就能抓到重点 -->
+          <p class="ana-line">
+            <template v-for="(seg, i) in anaParts" :key="i">
+              <b v-if="seg.hl">{{ seg.t }}</b>
+              <template v-else>{{ seg.t }}</template>
+            </template>
+          </p>
           <div v-if="analysis.chips.length" class="ana-chips">
-            <span v-for="c in analysis.chips" :key="c">{{ c }}</span>
+            <span v-for="c in analysis.chips" :key="c" :class="chipClass(c)">{{ c }}</span>
           </div>
         </template>
         <p v-else class="ana-line">
-          {{ analysis?.headline || '还没有体检报告。' }}
+          {{ analysis?.headline || '还没有体检报告，导入后按你的基线算。' }}
         </p>
 
-        <div class="ana-foot">
-          <span>
-            {{ analysis?.has_report ? `最近体检 ${analysis.report?.check_date}` : '拍照 / PDF / 手动录入' }}
-          </span>
-          <b>{{ analysis?.has_report ? '查看分析' : '去导入' }} ›</b>
+        <div class="ana-acts">
+          <button class="ana-primary" @click="goAnalysis('analysis')">查看分析</button>
+          <button class="ana-ghost" @click="goAnalysis('import')">导入体检</button>
         </div>
       </section>
 
@@ -2088,41 +2116,107 @@ onMounted(() => {
 .qa .ico { width: 20px; height: 20px; color: var(--ink-2); flex: 0 0 20px; }
 .qa:active { transform: scale(0.95); background: var(--mint-2); }
 
-/* ============ 个人分析 ============ */
-.ana { cursor: pointer; }
-.ana-type {
-  margin-top: 8px;
-  font-size: 20px;
+/* ============ 个人分析（结论卡） ============ */
+.ana-card {
+  margin-top: 14px;
+  padding: 17px 16px 15px;
+  border-radius: var(--r-lg);
+  background: linear-gradient(158deg, #ffffff 0%, #f8fce9 56%, #eff8d6 100%);
+  box-shadow: 0 8px 22px rgba(28, 36, 22, 0.06), inset 0 0 0 1px rgba(255, 255, 255, 0.9);
+}
+.ana-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ana-top h2 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -0.02em; color: var(--ink); }
+.ana-badge {
+  flex: 0 0 auto;
+  max-width: 55%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #dcefb2;
+  color: #3f5a12;
+  font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: -0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
+.ana-sub { margin-top: 4px; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
 .ana-line {
-  margin-top: 6px;
-  font-size: 12px;
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.72;
   color: var(--ink-2);
-  line-height: 1.62;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
-.ana-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.ana-line b { font-weight: 800; color: #bf7d18; }
+.ana-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
 .ana-chips span {
   font-size: 10.5px;
   font-weight: 700;
-  padding: 3px 9px;
+  padding: 4px 10px;
   border-radius: 999px;
-  background: var(--mint);
+  white-space: nowrap;
+}
+.ana-chips .warn { background: #fbecc9; color: #a5671a; }
+.ana-chips .plain { background: #f6f2d4; color: #7c6a1d; }
+.ana-chips .good {
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px #dde6cc;
+}
+.ana-diet {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: #f7fbe9;
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 11px;
+  line-height: 1.6;
   color: var(--ink-2);
 }
-.ana-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--line);
-  font-size: 11px;
-  color: var(--muted);
+.ana-diet-k {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--mint-2);
+  color: #46601a;
+  font-size: 9.5px;
+  font-weight: 800;
 }
-.ana-foot b { color: var(--teal-tx); font-weight: 800; flex: 0 0 auto; }
+.ana-due {
+  margin-top: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--amber);
+}
+.ana-acts { display: flex; gap: 10px; margin-top: 14px; }
+.ana-primary,
+.ana-ghost {
+  flex: 1;
+  height: 44px;
+  border: 0;
+  border-radius: 14px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+.ana-primary {
+  background: linear-gradient(180deg, #cbe98c 0%, #a7d363 100%);
+  color: #1e2a10;
+  box-shadow: 0 6px 16px rgba(140, 176, 60, 0.28);
+}
+.ana-ghost {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px #d9e4c3;
+}
+.ana-primary:active,
+.ana-ghost:active { transform: scale(0.97); }
 
 /* ============ 睡眠（收进折叠里的一行） ============ */
 .sleep-mini {

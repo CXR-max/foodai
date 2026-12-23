@@ -45,6 +45,53 @@ export interface CompareRow {
   status: 'normal' | 'high' | 'low'
 }
 
+export interface PriorityItem {
+  key: string
+  rank: number
+  name: string
+  value_text: string
+  unit: string
+  status: 'high' | 'low'
+  chip: string
+  affects_plan: boolean
+  action: string
+  note: string
+  group: string
+}
+
+export interface TrendPoint {
+  date: string
+  value: number
+}
+
+export interface TrendSeries {
+  key: string
+  name: string
+  unit: string
+  decimals: number
+  ref: [number, number] | null
+  ref_text: string
+  points: TrendPoint[]
+  first: number
+  last: number
+  min: number
+  max: number
+  delta: number
+  direction: 'up' | 'down' | 'flat'
+}
+
+export interface Recheck {
+  has_plan: boolean
+  due_date?: string
+  basis_date?: string
+  cycle_months?: number
+  days_left?: number
+  overdue?: boolean
+  items?: string[]
+  tip?: string
+  note?: string
+}
+
 export interface CheckupAnalysis {
   has_report: boolean
   type: string | null
@@ -63,6 +110,10 @@ export interface CheckupAnalysis {
     actions?: AnalysisSection
   }
   compare: CompareRow[]
+  priority: { items: PriorityItem[]; note: string; attention_count: number }
+  trend: { series: TrendSeries[]; report_count: number }
+  recheck: Recheck
+  diet_summary: string
   profile: { height_cm: number | null; weight_kg: number | null; gender: string | null }
 }
 
@@ -92,6 +143,51 @@ export const saveCheckup = (data: {
 }) => post<CheckupReport>('/checkups', data)
 
 export const deleteCheckup = (id: number) => del<{ ok: boolean }>(`/checkups/${id}`)
+
+// ---------------- 体检 → 方案，改了什么 ----------------
+export interface DietChange {
+  date?: string | null
+  meal_label?: string
+  meal_type?: string
+  old?: string
+  new?: string
+  delta_kcal?: number
+  hits?: string[]
+  reasons?: string[]
+}
+
+export interface PlanImpact {
+  status: 'none' | 'clean' | 'pending' | 'applied'
+  headline: string
+  summary: string
+  rules: {
+    key: string
+    metric: string
+    value: string
+    text: string
+    advice: string
+    reason: string
+    level: string
+  }[]
+  water_add_ml: number
+  plan: { id: number; title: string; start_date: string | null } | null
+  changes: DietChange[]
+  change_count: number
+  unresolved_count: number
+  applied_at?: string | null
+  can_apply: boolean
+  can_revert: boolean
+}
+
+export const getPlanImpact = () => get<PlanImpact>('/checkups/plan-impact')
+
+export const applyPlanImpact = () =>
+  post<{ ok: boolean; message?: string; summary?: string; changes?: DietChange[] }>(
+    '/checkups/plan-impact/apply',
+  )
+
+export const revertPlanImpact = () =>
+  post<{ ok: boolean; message?: string }>('/checkups/plan-impact/revert')
 
 /** 拍照 / PDF 上传后由后端识别，返回预填结果（用户核对后才入库） */
 export interface ScanItem {
