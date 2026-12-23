@@ -269,7 +269,12 @@ def build_targets(profile_ctx: dict) -> dict:
     carb_max_g = int(round(target * 0.55 / 4))
 
     # 饮水：下限体重×30 ml；上限体重×40 ml（大量出汗日最多 4000 ml）
-    water_ml = int(round(max(1500.0, (weight * 30 if weight else 0)) / 50.0)) * 50
+    water_base_ml = int(round(max(1500.0, (weight * 30 if weight else 0)) / 50.0)) * 50
+    # 体检加量（尿酸偏高时 +300 ml 促进排泄），见 services/checkup_diet_rules.py
+    water_extra_ml = int(_num(profile_ctx.get("water_extra_ml")) or 0)
+    water_ml = min(3000, water_base_ml + water_extra_ml) if water_extra_ml else water_base_ml
+    water_note = (f"体重 × 30 ml = {water_base_ml} ml + 体检加量 {water_extra_ml} ml"
+                  if water_extra_ml else f"体重 × 30 ml = {water_ml} ml")
     water_max_ml = int(round(min(4000.0, max(2500.0, (weight * 40 if weight else 0))) / 50.0)) * 50
     water_max_ml = max(water_max_ml, water_ml + 500)
 
@@ -323,7 +328,7 @@ def build_targets(profile_ctx: dict) -> dict:
         "fiber_min_g": _src("C04", "guideline", "25 g", "《中国居民膳食指南 2022》膳食纤维 25~30 g"),
         "sugar_max_g": _src("M03", "guideline", "25 g", "膳食指南 2022 + WHO 2015 糖指南：不超 50 g，最好 25 g 以下"),
         "sodium_max_mg": _src("M02", "guideline", "2000 mg", "WHO 钠指南 + 膳食指南 2022：食盐 <5 g/d"),
-        "water_min_ml": _src("L01", "derived", f"体重 × 30 ml = {water_ml} ml", "DRIs 2023 基础饮水 + 体重换算，不低于 1500 ml"),
+        "water_min_ml": _src("L01", "derived", water_note, "DRIs 2023 基础饮水 + 体重换算，不低于 1500 ml"),
         "water_max_ml": _src("L01", "derived", f"体重 × 40 ml = {water_max_ml} ml", "上限 4000 ml，防短时间大量饮水稀释电解质"),
         "sleep_min_h": _src("L02", "guideline", "7 h", "AASM/SRS 2015 共识：成人 7~9 h"),
         "sleep_max_h": _src("L02", "guideline", "9 h", "同上"),

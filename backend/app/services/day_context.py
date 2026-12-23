@@ -118,8 +118,8 @@ def profile_targets(db: Session, user_id: int) -> dict:
         "daily_target_calories": profile.daily_calorie_target,
         "sleep_time": profile.sleep_time, "wake_time": profile.wake_time,
     }
-    # 最近一次体检的实测体重/体脂/基础代谢优先（体检称出来的比自报准）
-    checkup_constraints.apply_to_ctx(ctx, checkup_constraints.latest_measured(db, user_id))
+    # 体检：实测体重/体脂/基础代谢 + 化验项带来的饮水加量，都先进 ctx 再算目标
+    checkup_constraints.enrich_ctx(ctx, db, user_id)
     return plan_targets.build_targets(ctx)
 
 
