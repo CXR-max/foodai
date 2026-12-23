@@ -14,8 +14,9 @@ from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.reward import Reward
 from app.routers import (
-    achievements, auth, checkins, checkups, coach, daily, devices, face, food_records, foods,
-    friends, plans, points, profile, recognitions, rewards, stats, territory, wellness, workouts,
+    achievements, auth, checkins, checkups, coach, community, daily, devices, face, food_records,
+    foods, friends, plans, points, profile, recognitions, rewards, stats, territory, wellness,
+    workouts,
 )
 from app.services.achievement_seed import seed_achievements
 from app.services.food_seed import seed_foods_if_empty
@@ -78,6 +79,38 @@ def ensure_face_workout_tables():
         logger.warning("人脸/运动/领地表初始化跳过：%s", e)
 
 
+def ensure_community_tables():
+    """启动时自建社区表（帖子/评论/好友申请/会话消息），并给老库的 users 补社区字段。
+
+    项目历史原因没有强制跑 alembic，新表统一在这里 create_all；
+    create_all 不会给已存在的表加列，所以 users 的 uid/avatar_url/bio 单独 ALTER。
+    """
+    from sqlalchemy import text
+
+    import app.models.community as cm
+    from app.db.session import Base, engine
+    try:
+        Base.metadata.create_all(bind=engine, tables=[
+            cm.Post.__table__, cm.PostLike.__table__, cm.Comment.__table__,
+            cm.CommentLike.__table__, cm.FriendRequest.__table__,
+            cm.Conversation.__table__, cm.Message.__table__,
+        ])
+        with engine.begin() as conn:
+            cols = [r[1] for r in conn.execute(text("PRAGMA table_info(users)"))]
+            if cols and "uid" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN uid INTEGER"))
+            if cols and "avatar_url" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN avatar_url VARCHAR(200)"))
+            if cols and "bio" not in cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN bio VARCHAR(120)"))
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_uid ON users(uid)"))
+            # 老用户回填号码（100000 + id），新用户注册时直接分配
+            conn.execute(text("UPDATE users SET uid = 100000 + id WHERE uid IS NULL"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("社区表初始化跳过：%s", e)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """应用启动/关闭钩子"""
@@ -87,6 +120,7 @@ async def lifespan(app: FastAPI):
             "请在 backend/.env 里换成随机字符串（>=32 位）后重启"
         )
     ensure_face_workout_tables()
+    ensure_community_tables()
     seed_rewards()
     seed_achievements(SessionLocal())
     seed_foods_if_empty()
@@ -133,7 +167,7 @@ app.mount("/uploads", StaticFiles(directory=str(settings.UPLOAD_DIR)), name="upl
 # 业务路由，统一挂 /api 前缀
 for r in (auth, profile, recognitions, food_records, foods, plans, checkins, daily,
           wellness, face, workouts, territory, friends, stats, points, rewards, achievements,
-          devices, coach, checkups):
+          devices, coach, checkups, community):
     app.include_router(r.router, prefix="/api")
 
 

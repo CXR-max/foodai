@@ -30,6 +30,7 @@
 """
 from __future__ import annotations
 
+import copy
 import logging
 import threading
 from datetime import date, datetime, time, timedelta
@@ -41,7 +42,7 @@ from app.models.diet_plan import PlanDay
 from app.models.food_record import FoodRecord
 from app.models.sleep_log import SleepLog
 from app.models.water_log import WaterLog
-from app.services import plan_targets
+from app.services import adapt_rules, plan_targets
 
 logger = logging.getLogger("adapt")
 
@@ -89,6 +90,37 @@ SODIUM_HIGH_RATIO = 1.2
 SUGAR_HIGH_RATIO = 1.3
 BIAS_MIN_LOGGED_DAYS = 2
 BIAS_MAX_OFFSET = 1           # 只对明后两天启用，避免整周都变清淡
+
+
+def _reason(rule_id: str, field: str, action: str, text: str,
+            window: dict | None = None, threshold: str = "") -> dict:
+    """一条调整理由：正文 + 可追溯四要素（规则号 / 窗口实值 / 阈值算式 / 依据等级）
+
+    正文给用户看，四要素给「凭什么」用。分开存，前端才能把「最近日均只喝 1500 ml」
+    升级成「规则 R-WAT-04：3 天日均 1500 ml ＜ 目标 2000×0.7=1400 → 触发」。
+    """
+    rule = adapt_rules.get(rule_id) or {}
+    return {
+        "rule_id": rule_id,
+        "field": field,
+        "action": action,
+        "reason": text,
+        "window": window or {},
+        "threshold": threshold,
+        "levels": rule.get("levels") or [],
+    }
+
+
+def effective_days(state: dict, days: int = adapt_rules.DEFAULT_DAYS) -> int:
+    """调整范围：默认 3 天；强信号（单日吃爆 / 连续漏练）扩到 5 天
+
+    为什么不一律 7 天：用今天的偏差去改一周之后的菜，依据会越来越弱；
+    也不一律 3 天：吃爆这种硬信号如果只改两天，用户会觉得「昨天的事没解决」。
+    """
+    today = state.get("today") or {}
+    strong = bool(today.get("over_extreme")) or \
+        state["exercise"]["missed"] >= MISSED_MIN_DAYS
+    return max(days, adapt_rules.STRONG_DAYS) if strong else days
 
 
 def _num(value, default: float = 0.0) -> float:
@@ -386,6 +418,81 @@ def _band_target(base_targets: dict) -> float:
     return _num(base_targets.get("calorie_target")) or _num(prescription.get("target"))
 
 
+_TARGET_LABELS = {
+    "calorie_min": ("热量下限", "kcal"), "calorie_max": ("热量上限", "kcal"),
+    "protein_min_g": ("蛋白下限", "g"), "fiber_min_g": ("纤维下限", "g"),
+    "water_min_ml": ("饮水目标", "ml"),
+    "exercise_burn_min": ("运动消耗下限", "kcal"),
+    "exercise_burn_max": ("运动消耗上限", "kcal"),
+    "sleep_min_h": ("睡眠下限", "h"),
+}
+
+
+def _brief_exercises(items: list[dict]) -> list[dict]:
+    return [{
+        "type": item.get("type"), "duration_min": item.get("duration_min"),
+        "intensity": item.get("intensity"),
+        "calories_burned": item.get("calories_burned"),
+        "compensation": bool(item.get("compensation")),
+    } for item in items or []]
+
+
+def _diff_snapshot(before: dict, obj: PlanDay, needs_replan: bool) -> dict:
+    """改动前后对照：目标 / 运动 / 睡眠 / 饮水（菜单等重排完成后再补）
+
+    为什么要存下来：用户和评审要看的不是「已调整」三个字，而是「哪一项从多少变成多少」。
+    实时对比会被后台重排打断（重排完 before 已经不可回溯），所以落库时固化一份。
+    """
+    b_targets, a_targets = dict(before.get("targets") or {}), dict(obj.targets or {})
+    rows = []
+    for key, (label, unit) in _TARGET_LABELS.items():
+        old, new = b_targets.get(key), a_targets.get(key)
+        if old == new or (old is None and new is None):
+            continue
+        rows.append({"key": key, "label": label, "unit": unit,
+                     "before": old, "after": new})
+
+    b_ex = _brief_exercises(
+        before.get("exercises") or ([before["exercise"]] if before.get("exercise") else []))
+    a_ex = _brief_exercises(obj.exercises)
+    b_sleep, a_sleep = dict(before.get("sleep") or {}), dict(obj.sleep or {})
+    return {
+        "targets": rows,
+        "exercise": {"changed": b_ex != a_ex, "before": b_ex, "after": a_ex},
+        "sleep": {
+            "changed": (b_sleep.get("bedtime"), b_sleep.get("planned_h"))
+                       != (a_sleep.get("bedtime"), a_sleep.get("planned_h")),
+            "before": {"bedtime": b_sleep.get("bedtime"), "planned_h": b_sleep.get("planned_h")},
+            "after": {"bedtime": a_sleep.get("bedtime"), "planned_h": a_sleep.get("planned_h")},
+        },
+        "water": {"changed": before.get("water_ml") != obj.water_ml,
+                  "before": before.get("water_ml"), "after": obj.water_ml},
+        "meals": [],
+        "replan": "pending" if needs_replan else "none",
+    }
+
+
+def _fmt_dish(item: dict) -> str:
+    name = str(item.get("name") or "")
+    grams = _num(item.get("portion_g"))
+    return f"{name} {int(grams)} g" if grams else name
+
+
+def _diff_meals(old: list[dict], new: list[dict]) -> list[dict]:
+    """逐餐对比菜名与克数；只列真的变了的餐次"""
+    old_map = {m.get("meal_type"): m for m in old or []}
+    out = []
+    for meal in new or []:
+        key = meal.get("meal_type")
+        prev = old_map.get(key) or {}
+        before_items = [_fmt_dish(i) for i in (prev.get("items") or [])]
+        after_items = [_fmt_dish(i) for i in (meal.get("items") or [])]
+        if before_items != after_items:
+            out.append({"meal_type": key, "name": meal.get("name") or "",
+                        "before": before_items, "after": after_items})
+    return out
+
+
 def _recovery_exercise(main: dict, weight: float, ratio: float = 0.6) -> dict:
     """把高强度主项降级成恢复日：时长按比例缩，强度 light，消耗重算"""
     kind = str(main.get("type") or "快走")
@@ -462,20 +569,27 @@ def plan_day(db: Session, user_id: int, day_obj: PlanDay, state: dict) -> dict:
                 if state["sleep"]["short_nights"] else
                 f"最近有 {state['sleep']['late_nights']} 晚熬夜"
             )
-            reasons.append({
-                "field": "exercise", "action": "降级为恢复日",
-                "reason": f"{reason}，今天不排中等以上强度，先把作息拉回来",
-            })
+            reasons.append(_reason(
+                "R-SLP-01", "exercise", "降级为恢复日",
+                f"{reason}，今天不排中等以上强度，先把作息拉回来",
+                window={"目标睡眠": state["sleep"]["target_h"],
+                        "不足夜数": len(state["sleep"]["short_nights"]),
+                        "熬夜夜数": state["sleep"]["late_nights"]},
+                threshold=(f"睡眠 < 目标 {state['sleep']['target_h']} − {SLEEP_SHORT_H:g} h"
+                           "，或 ≥2 晚 23:30 后入睡"),
+            ))
 
     # ---- 运动超额：今天该恢复 ----
     elif state["exercise"]["overreached"] and exercises:
         main = exercises[0]
         if str(main.get("intensity") or "light") in ("moderate", "intense"):
             exercises[0] = _recovery_exercise(main, weight, ratio=0.7)
-            reasons.append({
-                "field": "exercise", "action": "降级为恢复日",
-                "reason": "上一轮运动消耗超过上限，今天安排恢复，避免连续高强度",
-            })
+            reasons.append(_reason(
+                "R-EXC-02", "exercise", "降级为恢复日",
+                "上一轮运动消耗超过上限，今天安排恢复，避免连续高强度",
+                window={"近 3 天消耗": state["exercise"]["burned"]},
+                threshold="消耗 > 上限 × 1.2",
+            ))
 
     if exercises:
         burn = sum(_num(item.get("calories_burned")) for item in exercises)
@@ -488,10 +602,12 @@ def plan_day(db: Session, user_id: int, day_obj: PlanDay, state: dict) -> dict:
         if moved != bedtime:
             sleep["bedtime"] = moved
             planned = sleep.get("planned_h")
-            reasons.append({
-                "field": "sleep", "action": f"入睡提前到 {moved}",
-                "reason": "连续几天没睡够，先往前挪 30 分钟，比一次挪两小时更能坚持",
-            })
+            reasons.append(_reason(
+                "R-SLP-03", "sleep", f"入睡提前到 {moved}",
+                "连续几天没睡够，先往前挪 30 分钟，比一次挪两小时更能坚持",
+                window={"原入睡": bedtime, "最早": EARLIEST_BEDTIME},
+                threshold="每次提前 30 分钟，最早 22:30",
+            ))
             if planned:
                 sleep["planned_h"] = round(_num(planned) + 0.5, 1)
 
@@ -500,18 +616,25 @@ def plan_day(db: Session, user_id: int, day_obj: PlanDay, state: dict) -> dict:
         raised = min(WATER_CAP_ML, int(round(water * 1.1 / 100.0) * 100))
         if raised > water:
             water = raised
-            reasons.append({
-                "field": "water", "action": f"饮水目标提到 {raised} ml",
-                "reason": (f"最近日均只喝 {state['water']['avg_ml']} ml，"
-                           f"不到目标的 {state['water']['ratio'] * 100:.0f}%"),
-            })
+            reasons.append(_reason(
+                "R-WAT-04", "water", f"饮水目标提到 {raised} ml",
+                (f"最近日均只喝 {state['water']['avg_ml']} ml，"
+                 f"不到目标的 {state['water']['ratio'] * 100:.0f}%"),
+                window={"3 天日均": f"{state['water']['avg_ml']} ml",
+                        "目标": f"{water} ml"},
+                threshold=(f"日均 < 目标 × {WATER_LOW_RATIO:g}"
+                           f"（{int(water * WATER_LOW_RATIO)} ml）"),
+            ))
     protein_per_kg = state["intake"]["protein_avg_g"] / max(weight, 1)
     if protein_per_kg > 1.6:
         water = min(WATER_CAP_ML, water + 200)
-        reasons.append({
-            "field": "water", "action": f"饮水目标再补 200 ml（共 {water} ml）",
-            "reason": f"蛋白摄入约 {protein_per_kg:.1f} g/kg，代谢废物需要更多水分排出",
-        })
+        reasons.append(_reason(
+            "R-WAT-05", "water", f"饮水目标再补 200 ml（共 {water} ml）",
+            f"蛋白摄入约 {protein_per_kg:.1f} g/kg，代谢废物需要更多水分排出",
+            window={"日均蛋白": f"{state['intake']['protein_avg_g']} g",
+                    "每公斤体重": f"{protein_per_kg:.1f} g/kg"},
+            threshold="蛋白 > 1.6 g/kg 时补水 200 ml",
+        ))
 
     # ---- 膳食：蛋白 / 纤维长期不够，把下沿提上来让重排补回去 ----
     protein_min = _num(base_targets.get("protein_min_g"))
@@ -521,22 +644,31 @@ def plan_day(db: Session, user_id: int, day_obj: PlanDay, state: dict) -> dict:
             raised = int(min(cap, round(protein_min * 1.1)))
             if raised > protein_min:
                 targets["protein_min_g"] = raised
-                reasons.append({
-                    "field": "diet", "action": f"蛋白下限提到 {raised} g",
-                    "reason": (f"最近日均蛋白 {state['intake']['protein_avg_g']} g，"
-                               f"低于目标下限 {int(protein_min)} g"),
-                })
+                reasons.append(_reason(
+                    "R-PRO-06", "diet", f"蛋白下限提到 {raised} g",
+                    (f"最近日均蛋白 {state['intake']['protein_avg_g']} g，"
+                     f"低于目标下限 {int(protein_min)} g"),
+                    window={"3 天日均": f"{state['intake']['protein_avg_g']} g",
+                            "原下限": f"{int(protein_min)} g"},
+                    threshold=(f"日均 < 下限 × {PROTEIN_SHORT_RATIO:g}"
+                               f"（{int(protein_min * PROTEIN_SHORT_RATIO)} g），"
+                               f"封顶 {PROTEIN_CAP_PER_KG:g} g/kg"),
+                ))
 
     fiber_min = _num(base_targets.get("fiber_min_g"))
     if fiber_min and state["intake"]["logged_days"] >= 2:
         if state["intake"]["fiber_avg_g"] < fiber_min * FIBER_SHORT_RATIO:
             raised = int(round(fiber_min + 5))
             targets["fiber_min_g"] = raised
-            reasons.append({
-                "field": "diet", "action": f"纤维下限提到 {raised} g",
-                "reason": (f"最近日均纤维 {state['intake']['fiber_avg_g']} g，"
-                           f"低于目标 {int(fiber_min)} g，重排时多加全谷和蔬菜"),
-            })
+            reasons.append(_reason(
+                "R-FIB-07", "diet", f"纤维下限提到 {raised} g",
+                (f"最近日均纤维 {state['intake']['fiber_avg_g']} g，"
+                 f"低于目标 {int(fiber_min)} g，重排时多加全谷和蔬菜"),
+                window={"3 天日均": f"{state['intake']['fiber_avg_g']} g",
+                        "原目标": f"{int(fiber_min)} g"},
+                threshold=(f"日均 < 目标 × {FIBER_SHORT_RATIO:g}"
+                           f"（{int(fiber_min * FIBER_SHORT_RATIO)} g），每次 +5 g"),
+            ))
 
     # ---- 膳食热量：吃多了摊到后面几天，吃少了把方案校准到可执行水平 ----
     # 区间先写进 targets（快路径，页面立即生效）；整餐重排由 replan_pending
@@ -565,14 +697,18 @@ def plan_day(db: Session, user_id: int, day_obj: PlanDay, state: dict) -> dict:
                 targets["calorie_max"] = int(round(new_max))
                 band_before = {"calorie_min": int(cal_min), "calorie_max": int(cal_max)}
                 calorie_over = True
-                reasons.append({
-                    "field": "diet", "action": (
+                reasons.append(_reason(
+                    "R-CAL-08", "diet", (
                         f"后 {OVER_SPREAD_DAYS} 天热量区间下调到 "
                         f"{int(round(new_min))}~{int(round(new_max))} kcal"),
-                    "reason": (f"最近日均摄入 {avg} kcal，超出上限 {int(cal_max)}——"
-                               "多吃的部分摊到后面几天，按新区间重排（换菜调克重），"
-                               f"每天最多动 {int(round(per_day))} kcal，不用哪天硬饿"),
-                })
+                    (f"最近日均摄入 {avg} kcal，超出上限 {int(cal_max)}——"
+                     "多吃的部分摊到后面几天，按新区间重排（换菜调克重），"
+                     f"每天最多动 {int(round(per_day))} kcal，不用哪天硬饿"),
+                    window={"3 天日均": f"{avg} kcal",
+                            "原区间": f"{int(cal_min)}~{int(cal_max)} kcal"},
+                    threshold=(f"日均 > 上限 + {CALORIE_OVER_TRIGGER} kcal；"
+                               f"单次 ≤ {int(shift_cap or 0)} kcal（目标 10%）"),
+                ))
         elif avg < cal_min * CALORIE_UNDER_RATIO:
             gap = cal_min - avg
             per_day = min(gap / UNDER_SPREAD_DAYS, shift_cap) if shift_cap else gap / UNDER_SPREAD_DAYS
@@ -588,12 +724,17 @@ def plan_day(db: Session, user_id: int, day_obj: PlanDay, state: dict) -> dict:
                 targets["calorie_min"] = int(round(new_min))
                 targets["calorie_max"] = int(round(new_max))
                 band_before = {"calorie_min": int(cal_min), "calorie_max": int(cal_max)}
-                reasons.append({
-                    "field": "diet", "action": (
+                reasons.append(_reason(
+                    "R-CAL-09", "diet", (
                         f"后 {UNDER_SPREAD_DAYS} 天热量下沿校准到 {int(round(new_min))} kcal"),
-                    "reason": (f"最近日均只吃 {avg} kcal，长期够不着 {int(cal_min)} 的下限——"
-                               "方案按你实际吃得下的量重排，营养七项下限不动，也不逼你补吃"),
-                })
+                    (f"最近日均只吃 {avg} kcal，长期够不着 {int(cal_min)} 的下限——"
+                     "方案按你实际吃得下的量重排，营养七项下限不动，也不逼你补吃"),
+                    window={"3 天日均": f"{avg} kcal",
+                            "原下限": f"{int(cal_min)} kcal",
+                            "代谢地板": f"{int(round(floor))} kcal"},
+                    threshold=(f"日均 < 下限 × {CALORIE_UNDER_RATIO:g}"
+                               f"（{int(cal_min * CALORIE_UNDER_RATIO)} kcal）"),
+                ))
 
     # ---- 单日快通道：今天一顿吃爆了，不等 3 天均值追上来 ----
     if not calorie_over and cal_min and cal_max:
@@ -609,13 +750,16 @@ def plan_day(db: Session, user_id: int, day_obj: PlanDay, state: dict) -> dict:
                 targets["calorie_max"] = int(round(new_max))
                 band_before = {"calorie_min": int(cal_min), "calorie_max": int(cal_max)}
                 calorie_over = True
-                reasons.append({
-                    "field": "diet", "action": (
+                reasons.append(_reason(
+                    "R-CAL-10", "diet", (
                         f"明后两天热量区间下调到 {int(round(new_min))}~{int(round(new_max))} kcal"),
-                    "reason": (f"今天已经吃到 {today.get('calories')} kcal，超上限 "
-                               f"{int(round(excess))}——不等 3 天均值，直接摊到后面两天，"
-                               f"每天最多动 {int(round(per_day))} kcal"),
-                })
+                    (f"今天已经吃到 {today.get('calories')} kcal，超上限 "
+                     f"{int(round(excess))}——不等 3 天均值，直接摊到后面两天，"
+                     f"每天最多动 {int(round(per_day))} kcal"),
+                    window={"今天摄入": f"{today.get('calories')} kcal",
+                            "上限": f"{int(cal_max)} kcal"},
+                    threshold=(f"今天 > 上限 × {TODAY_OVER_RATIO:g} 且超 ≥{TODAY_OVER_ABS} kcal"),
+                ))
         elif today.get("under_hard"):
             # 吃太少不改方案：方案没问题，是今天没吃。改了反而把方案越调越低
             notes.append("今天摄入不到下限的 60%，方案不往下压——问题是没吃，不是方案排多了")
@@ -626,11 +770,14 @@ def plan_day(db: Session, user_id: int, day_obj: PlanDay, state: dict) -> dict:
     if (state["exercise"]["missed"] >= MISSED_MIN_DAYS and exercises
             and not state["sleep"]["insufficient"]):
         exercises = [_soften_exercise(item, weight, MISSED_SOFTEN_RATIO) for item in exercises]
-        reasons.append({
-            "field": "exercise", "action": "运动量摊薄 20%（先做到）",
-            "reason": (f"最近 {state['exercise']['missed']} 天没练——漏掉的量不补，"
-                       "把后面几天的处方缩短，先做到再谈加量"),
-        })
+        reasons.append(_reason(
+            "R-EXE-11", "exercise", "运动量摊薄 20%（先做到）",
+            (f"最近 {state['exercise']['missed']} 天没练——漏掉的量不补，"
+             "把后面几天的处方缩短，先做到再谈加量"),
+            window={"漏练天数": state["exercise"]["missed"],
+                    "计划天数": state["exercise"]["planned_days"]},
+            threshold=f"≥{MISSED_MIN_DAYS} 天未完成，时长 ×{MISSED_SOFTEN_RATIO:g}",
+        ))
 
     # ---- 吃多了：明后两天用运动抵一部分（可选、小步、有护栏）----
     compensate = bool(profile.get("compensate_by_exercise", True))
@@ -652,12 +799,15 @@ def plan_day(db: Session, user_id: int, day_obj: PlanDay, state: dict) -> dict:
                 if burn_max:
                     targets["exercise_burn_max"] = int(burn_max + add["calories_burned"])
                 targets["exercise_compensation"] = add["calories_burned"]
-                reasons.append({
-                    "field": "exercise",
-                    "action": f"明后两天各加走 {add['duration_min']} 分钟（约 {add['calories_burned']} kcal）",
-                    "reason": ("多吃的那部分用运动抵一些，不用靠硬饿；"
-                               "熬夜或已经练过量时不会给你加，幅度也封顶"),
-                })
+                reasons.append(_reason(
+                    "R-EXE-12", "exercise",
+                    f"明后两天各加走 {add['duration_min']} 分钟（约 {add['calories_burned']} kcal）",
+                    ("多吃的那部分用运动抵一些，不用靠硬饿；"
+                     "熬夜或已经练过量时不会给你加，幅度也封顶"),
+                    window={"补偿量": f"{add['calories_burned']} kcal"},
+                    threshold=(f"封顶 {COMP_EXERCISE_CAP_KCAL} kcal 且 ≤ 目标 "
+                               f"{(COMP_EXERCISE_CAP_RATIO * 100):.0f}%"),
+                ))
         elif existing:
             pass
 
@@ -683,10 +833,14 @@ def plan_day(db: Session, user_id: int, day_obj: PlanDay, state: dict) -> dict:
                 parts.append(f"日均钠 {int(state['intake']['sodium_avg_mg'])} mg 偏高")
             if bias.get("sugar"):
                 parts.append(f"日均添加糖 {state['intake']['sugar_avg_g']} g 偏高")
-            reasons.append({
-                "field": "diet", "action": "后面几天的菜换成清淡口味",
-                "reason": f"{'、'.join(parts)}——重排时同类里优先低钠低糖的菜，标准不降",
-            })
+            reasons.append(_reason(
+                "R-NA-13", "diet", "后面几天的菜换成清淡口味",
+                f"{'、'.join(parts)}——重排时同类里优先低钠低糖的菜，标准不降",
+                window={"钠": f"{int(state['intake']['sodium_avg_mg'])} mg",
+                        "添加糖": f"{state['intake']['sugar_avg_g']} g"},
+                threshold=(f"钠 > 上限 × {SODIUM_HIGH_RATIO:g} 或 糖 > 上限 × {SUGAR_HIGH_RATIO:g}，"
+                           "只作用于明后两天"),
+            ))
 
     if exercises:
         targets["exercise_burn_target"] = int(sum(
@@ -749,7 +903,10 @@ def preview(db: Session, user_id: int, day: date, days: int = 3,
     在新区间上继续下压（看上去像系统一天改两次），而且撤销之后会立刻反弹。
     """
     today_str = str(date.today())
+    state = diagnose(db, user_id, day, today_intake=today_intake)
+    days = effective_days(state, days)
     applied_actions: list[dict] = []
+    applied_diffs: list[dict] = []
     applied = False
     reverted_today = False
 
@@ -767,24 +924,31 @@ def preview(db: Session, user_id: int, day: date, days: int = 3,
         for reason in adapted.get("reasons") or []:
             applied_actions.append({
                 "day": str(obj.date),
+                "day_index": obj.day_index,
                 "field": reason["field"],
                 "action": reason["action"],
                 "reason": reason["reason"],
+                "rule_id": reason.get("rule_id"),
+                "threshold": reason.get("threshold"),
+                "window": reason.get("window") or {},
             })
+        if adapted.get("diff"):
+            applied_diffs.append({"day": str(obj.date), "diff": adapted["diff"]})
 
     if applied or reverted_today:
         return {
             "day": str(day),
             "applied": applied,
             "changed": bool(applied_actions),
+            "days": days,
             "actions": applied_actions,
+            "diffs": applied_diffs,
             "notes": (["今天这轮自动调整你已经撤销，今天不再自动重调；明天再按新的执行数据判"]
                       if reverted_today else []),
             "headline": "；".join(a["action"] for a in applied_actions[:2]),
             "state": {},
         }
 
-    state = diagnose(db, user_id, day, today_intake=today_intake)
     result = plan(db, user_id, day, days=days, state=state)
 
     actions: list[dict] = []
@@ -793,9 +957,13 @@ def preview(db: Session, user_id: int, day: date, days: int = 3,
         for reason in adj["reasons"]:
             actions.append({
                 "day": adj["day"],
+                "day_index": adj.get("day_index"),
                 "field": reason["field"],
                 "action": reason["action"],
                 "reason": reason["reason"],
+                "rule_id": reason.get("rule_id"),
+                "threshold": reason.get("threshold"),
+                "window": reason.get("window") or {},
             })
         notes.extend(adj.get("notes") or [])
 
@@ -803,6 +971,7 @@ def preview(db: Session, user_id: int, day: date, days: int = 3,
         "day": str(day),
         "applied": False,
         "changed": bool(actions),
+        "days": days,
         "actions": actions,
         "notes": notes,
         "headline": "；".join(a["action"] for a in actions[:2]),
@@ -822,6 +991,7 @@ def apply(db: Session, user_id: int, from_day: date, days: int = 3,
     标记后交给 kick_replan 的后台线程，页面请求不等。
     """
     state = diagnose(db, user_id, from_day, today_intake=today_intake)
+    days = effective_days(state, days)
     result = plan(db, user_id, from_day, days=days, state=state)
     today_str = str(date.today())
     applied: list[dict] = []
@@ -843,6 +1013,10 @@ def apply(db: Session, user_id: int, from_day: date, days: int = 3,
         before = {
             "targets": dict(obj.targets or {}),
             "meals": obj.meals,
+            # 重排会改营养与「今天 XXXX kcal」，撤销必须一起回滚，
+            # 否则页面上餐食回到原方案、营养行还停在重排后的值
+            "nutrition": copy.deepcopy(obj.nutrition),
+            "estimated_calories": obj.estimated_calories,
             "exercises": obj.exercises,
             "exercise": obj.exercise,
             "sleep": obj.sleep,
@@ -866,15 +1040,20 @@ def apply(db: Session, user_id: int, from_day: date, days: int = 3,
         obj.sleep = adj["sleep"]
         obj.water_ml = adj["water_ml"]
         obj.targets = {**(obj.targets or {}), **adj["targets"]}
+        diff = _diff_snapshot(before, obj, bool(adj.get("needs_replan")))
         flags["adapted"] = {
             "applied_at": today_str,
             "window": state.get("window"),
+            "days": days,
+            "rule_ids": [r.get("rule_id") for r in adj["reasons"]],
             "reasons": adj["reasons"],
+            "diff": diff,
             "before": before,
             "needs_replan": bool(adj.get("needs_replan")),
         }
         obj.day_flags = flags
-        applied.append({"day": adj["day"], "reasons": adj["reasons"]})
+        applied.append({"day": adj["day"], "day_index": obj.day_index,
+                        "reasons": adj["reasons"], "diff": diff})
         if adj.get("needs_replan"):
             needs_replan = True
 
@@ -882,9 +1061,40 @@ def apply(db: Session, user_id: int, from_day: date, days: int = 3,
         db.commit()
         logger.info("用户 %s 动态调整 %d 天: %s", user_id, len(applied),
                     [item["day"] for item in applied])
+        # 方案改了，日程那边必须同步：打卡页看到的就是新菜单
+        _sync_schedule(db, user_id, [item["day"] for item in applied])
         if needs_replan and kick:
             kick_replan(user_id, from_day, days=days)
-    return {"state": result["state"], "applied": applied}
+    return {"state": result["state"], "applied": applied, "days": days}
+
+
+def _sync_schedule(db: Session, user_id: int, days: list[str]) -> None:
+    """把调整过的方案天重新对齐到日程待办（已打卡的原样保留）
+
+    任务上显示什么本来就是读方案天的，所以文字会自动跟着变；要对齐的是
+    「这天该有哪几项」——调整可能增减加餐、去掉运动，待办清单也得跟着改。
+    只在方案已经导入过日程时同步，否则会凭空在日历上冒出一堆任务。
+    """
+    from app.services import schedule_import
+
+    try:
+        objs = [_plan_day(db, user_id, date.fromisoformat(d)) for d in days]
+        objs = [o for o in objs if o is not None]
+        if not objs:
+            return
+        imported = (db.query(CheckIn.id)
+                    .filter(CheckIn.user_id == user_id,
+                            CheckIn.plan_day_id.in_([o.id for o in objs]))
+                    .first())
+        if not imported:
+            return
+        result = schedule_import.import_plan_days(db, user_id, objs)
+        logger.info("动态调整后同步日程：新增 %d、更新 %d、保留 %d、清理 %d",
+                    len(result["created"]), len(result["updated"]),
+                    len(result["kept"]), result["removed"])
+    except Exception:  # noqa: BLE001
+        # 日程同步失败不能影响已经生效的方案调整，留日志即可
+        logger.warning("动态调整后同步日程失败", exc_info=True)
 
 
 # ---------- 后台重排与撤销 ----------
@@ -919,9 +1129,17 @@ def replan_pending(db: Session, user_id: int, from_day: date, days: int = 3) -> 
         # 否则这里的赋值会把它的留痕覆盖掉
         flags = dict(obj.day_flags or {})
         adapted = dict(flags.get("adapted") or {})
+        before_meals = (adapted.get("before") or {}).get("meals") or []
+        meals_diff = _diff_meals(before_meals, obj.meals)
+        diff = dict(adapted.get("diff") or {})
+        diff["meals"] = meals_diff
+        diff["replan"] = "ok" if rebuilt else "failed"
+        adapted["diff"] = diff
         adapted["needs_replan"] = False
         adapted["replanned"] = bool(rebuilt)
         adapted["replanned_changed"] = (rebuilt or {}).get("changed") or []
+        if not rebuilt:
+            adapted["replan_failed"] = True
         flags["adapted"] = adapted
         obj.day_flags = flags
         replanned.append({
@@ -976,6 +1194,10 @@ def revert_day(db: Session, user_id: int, day: date) -> dict:
     obj.targets = dict(before.get("targets") or {})
     if before.get("meals") is not None:
         obj.meals = before["meals"]
+    if before.get("nutrition") is not None:
+        obj.nutrition = before["nutrition"]
+    if before.get("estimated_calories") is not None:
+        obj.estimated_calories = before["estimated_calories"]
     if before.get("exercises") is not None:
         obj.exercises = before["exercises"]
     if before.get("exercise") is not None:

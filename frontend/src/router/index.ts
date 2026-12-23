@@ -29,6 +29,12 @@ const router = createRouter({
         { path: 'm/schedule', name: 'm-schedule', component: () => import('@/views/mobile/MobileScheduleView.vue'), meta: { title: '日程', mobile: true } },
         { path: 'm/sport', name: 'm-sport', component: () => import('@/views/mobile/MobileSportView.vue'), meta: { title: '运动', mobile: true } },
         { path: 'm/community', name: 'm-community', component: () => import('@/views/mobile/MobileCommunityView.vue'), meta: { title: '社区', mobile: true } },
+        // ---- 社区子页：移动端沉浸式（自带返回条，不显示 App 顶栏与 tabBar）----
+        { path: 'm/post/:id(\\d+)', name: 'm-post', component: () => import('@/views/mobile/MobilePostDetailView.vue'), meta: { title: '动态', mobile: true, immersive: true } },
+        { path: 'm/user/:uid(\\d+)', name: 'm-user', component: () => import('@/views/mobile/MobileUserView.vue'), meta: { title: '主页', mobile: true, immersive: true } },
+        { path: 'm/friends', name: 'm-friends', component: () => import('@/views/mobile/MobileFriendsView.vue'), meta: { title: '找人', mobile: true, immersive: true } },
+        { path: 'm/messages', name: 'm-messages', component: () => import('@/views/mobile/MobileMessagesView.vue'), meta: { title: '消息', mobile: true, immersive: true } },
+        { path: 'm/chat/:id(\\d+)', name: 'm-chat', component: () => import('@/views/mobile/MobileChatView.vue'), meta: { title: '聊天', mobile: true, immersive: true } },
         { path: 'm/me', name: 'm-me', component: () => import('@/views/mobile/MobileMeView.vue'), meta: { title: '我的', mobile: true } },
         { path: 'm/analysis', name: 'm-analysis', component: () => import('@/views/mobile/MobileAnalysisView.vue'), meta: { title: '个人分析', mobile: true } },
         // 融合：手环数据（设备页），手机端从「我的」进入

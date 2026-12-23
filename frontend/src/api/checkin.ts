@@ -59,15 +59,25 @@ export interface DayStat {
   day_index?: number
   theme?: string | null
   plan_calories?: number
+  /** 这天方案被系统调整过：日历上点一个小圆点 */
+  adapted?: boolean
   tasks?: DayTaskBrief[]
+}
+
+/** 这天方案被动态调整过（撤销后后端给 null） */
+export interface CheckInAdapted {
+  applied_at: string | null
+  days: number | null
 }
 
 /** 单日任务列表（含待完成任务的方案餐详情） */
 export const getDay = (date?: string) =>
-  get<{ date: string; items: CheckInItem[]; summary: { total: number; done: number; all_done: boolean } }>(
-    '/check-ins',
-    date ? { date } : undefined,
-  )
+  get<{
+    date: string
+    items: CheckInItem[]
+    summary: { total: number; done: number; all_done: boolean }
+    adapted?: CheckInAdapted | null
+  }>('/check-ins', date ? { date } : undefined)
 
 /** 月历打点数据 */
 export const getMonth = (month: string) => get<{ month: string; days: DayStat[] }>('/check-ins', { month })

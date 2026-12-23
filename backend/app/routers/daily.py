@@ -16,9 +16,9 @@ from app.models.check_in import CheckIn
 from app.models.diet_deviation import DietDeviation
 from app.models.diet_plan import DietPlan
 from app.models.user import User
-from app.services import (adapt, daily_audit, day_context, day_mode, diet_intake,
-                          disposition, loop_closure, metric_bands, recalc,
-                          settlement, wellness)
+from app.services import (adapt, adapt_rules, daily_audit, day_context, day_mode,
+                          diet_intake, disposition, loop_closure, metric_bands,
+                          recalc, settlement, wellness)
 from app.services.meal_recalc import MEAL_LABELS
 
 router = APIRouter(prefix="/day", tags=["每日汇总"])
@@ -198,6 +198,7 @@ def day_summary(
         # 动态调整卡片：系统这轮自动改了什么、为什么（前端直接渲染，可一键撤销）
         "adapt": {
             "applied": adapt_result.get("applied") or [],
+            "days": adapt_result.get("days") or 3,
             "state": adapt_result.get("state") or {},
         },
         # 今日体检：哪几项没达标 + 现在能做什么 + 后续会怎么调
@@ -304,6 +305,38 @@ def apply_disposition(
 
 class AdaptRevertIn(BaseModel):
     date: str | None = None
+
+
+@router.get("/adapt/rules")
+def adapt_rulebook():
+    """动态调整规则台账：每条规则的编号、触发条件、参数、依据等级与出处
+
+    前端「依据」抽屉只读这一个接口，和方案层 targets 的 _source 用同一套口径，
+    避免出现「数字能解释、调整不能解释」的两套标准。
+    """
+    return adapt_rules.payload()
+
+
+class AdaptReplanIn(BaseModel):
+    date: str | None = None
+
+
+@router.post("/adapt/replan")
+def force_replan(data: AdaptReplanIn, user: User = Depends(get_current_user),
+                 db: Session = Depends(get_db)):
+    """手动把标记了 needs_replan 的天重新排餐（同步）
+
+    后台线程已经在跑时会重复触发，所以这里直接按标记判断，没有标记就返回空。
+    存在的意义：后台重排失败时不能让「目标改了、菜没改」静默留在页面上。
+    """
+    day = date.fromisoformat(data.date) if data.date else date.today()
+    try:
+        result = adapt.replan_pending(db, user.id, day, days=adapt_rules.STRONG_DAYS)
+    except Exception:  # noqa: BLE001
+        logger.exception("手动重排失败 user=%s day=%s", user.id, day)
+        db.rollback()
+        raise HTTPException(status_code=500, detail="重排失败，稍后可再试")
+    return {"ok": True, "days": result}
 
 
 @router.post("/adapt/revert")

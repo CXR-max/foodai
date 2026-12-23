@@ -17,8 +17,11 @@ def user_dict(user: User) -> dict:
     """统一的用户信息序列化"""
     return {
         "id": user.id,
+        "uid": user.uid or (100000 + user.id),
         "username": user.username,
         "nickname": user.nickname or user.username,
+        "avatar_url": user.avatar_url,
+        "bio": user.bio,
         "points_total": user.points_total,
     }
 
@@ -43,6 +46,11 @@ def register(data: RegisterIn, request: Request, db: Session = Depends(get_db)):
         password_hash=hash_password(data.password),
         nickname=data.nickname or data.username,
     )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    # 注册即分配 6 位社区号码（100000 + id），昵称可重名，号码唯一
+    user.uid = 100000 + user.id
     db.add(user)
     db.commit()
     db.refresh(user)

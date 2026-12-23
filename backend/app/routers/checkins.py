@@ -79,6 +79,32 @@ def sync_exercise_workout(db: Session, user: User, c: CheckIn) -> None:
     ))
 
 
+def day_plan_of(db: Session, user_id: int, day) -> PlanDay | None:
+    """这天在「进行中」方案里对应哪一天
+
+    同一日期可能挂着好几份方案（历史方案都顺延过），只有进行中那份是
+    用户真正在执行的，标记和热量都必须取它，否则会拿旧方案的天去显示。
+    """
+    q = (db.query(PlanDay)
+         .join(DietPlan, DietPlan.id == PlanDay.plan_id)
+         .filter(DietPlan.user_id == user_id, PlanDay.date == day))
+    return (q.filter(DietPlan.status == "active").order_by(PlanDay.plan_id.desc()).first()
+            or q.order_by(PlanDay.plan_id.desc()).first())
+
+
+def adapted_flag(plan_day: PlanDay | None) -> dict | None:
+    """这一天是不是被动态调整过（撤销后就是没调过，标记要跟着消失）
+
+    只回三个字段：前端只要一个「已调整」标记，不展示调整理由和差异。
+    """
+    if plan_day is None:
+        return None
+    info = (plan_day.day_flags or {}).get("adapted")
+    if not info or info.get("reverted"):
+        return None
+    return {"applied_at": info.get("applied_at"), "days": info.get("days")}
+
+
 def task_short(c: CheckIn, plan_day: PlanDay | None) -> str:
     """一句话说清这项任务要做什么（月历/简约打卡计划用，长度压在 22 字内）"""
     if plan_day is None or not c.task_key:
@@ -182,6 +208,7 @@ def list_checkins(
         plan_rows = (db.query(PlanDay)
                      .join(DietPlan, DietPlan.id == PlanDay.plan_id)
                      .filter(DietPlan.user_id == user.id,
+                             DietPlan.status == "active",
                              PlanDay.date >= start, PlanDay.date < end)
                      .order_by(PlanDay.day_index.asc()).all())
         plan_by_date: dict[str, dict] = {}
@@ -193,6 +220,8 @@ def list_checkins(
             plan_by_date.setdefault(str(pd.date), {
                 "plan_day_id": pd.id, "plan_id": pd.plan_id, "day_index": pd.day_index,
                 "theme": pd.theme, "plan_calories": round(pd.estimated_calories or 0),
+                # 月历上被系统改过的那几天点个圆点
+                "adapted": bool(adapted_flag(pd)),
             })
 
         by_date: dict[str, dict] = {}
@@ -226,11 +255,14 @@ def list_checkins(
     plan_day_ids = {c.plan_day_id for c in rows if c.plan_day_id}
     plan_days = {d.id: d for d in db.query(PlanDay).filter(PlanDay.id.in_(plan_day_ids))} if plan_day_ids else {}
     done = sum(1 for c in rows if c.status == "done")
+    # 这天的方案有没有被动态调整过；方案没导入日程时也要能显示标记，所以单独查
+    day_plan = day_plan_of(db, user.id, day)
     return {
         "date": str(day),
         "items": [checkin_dict(c, plan_days.get(c.plan_day_id)) for c in rows],
         "summary": {"total": len(rows), "done": done,
                     "all_done": bool(rows) and done == len(rows)},
+        "adapted": adapted_flag(day_plan),
     }
 
 

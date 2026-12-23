@@ -698,6 +698,10 @@ def _rebuild_day(db: Session, user_id: int, day_obj: PlanDay,
 
     changed = _diff_meals(old_meals, recomputed["meals"])
     day_obj.meals = recomputed["meals"]
+    # 顶部「今天 XXXX kcal」读的是 estimated_calories，换了菜不回写就会一直显示旧总量，
+    # 出现「四餐加起来 1514、顶上写 1567」这种自己打自己的页
+    day_obj.estimated_calories = round(
+        sum((m.get("calories") or 0) for m in recomputed["meals"]), 1)
     day_obj.nutrition = _seven_totals(recomputed["meals"])
     day_obj.edit_count = (day_obj.edit_count or 0) + 1
     day_obj.last_edited_at = datetime.now()

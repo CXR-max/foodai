@@ -1,0 +1,350 @@
+/* 移动端社区通用样式
+ * 只用 .mc- 前缀，避免和桌面端/其他页面撞名。
+ * 设计沿用日程页的纸感底色 + 白卡 + 青柠点缀，但信息密度更低、字更少。 */
+
+.mc-theme,
+.mc-page {
+  --paper: #f0f7de;
+  --surface: #ffffff;
+  --teal: #c2e07c;
+  --teal-dk: #b4d46a;
+  --mint: #e9f3cc;
+  --mint-2: #d3e79f;
+  --ink: #171a14;
+  --ink-2: #3f4639;
+  --muted: #6d7565;
+  --line: #e6edd6;
+  --amber: #b8791a;
+  --red: #be4a3c;
+  --r-xl: 26px;
+  --r-lg: 20px;
+  --r-md: 14px;
+  --shadow: 0 8px 24px rgba(28, 36, 22, 0.06);
+  color: var(--ink);
+  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC',
+    'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mc-page {
+  /* 吃掉 el-main 的 10px 内边距，左右用阴影补齐避免横向滚动 */
+  margin: -10px 0 calc(-70px - env(safe-area-inset-bottom, 0px));
+  padding: 10px 0 calc(72px + env(safe-area-inset-bottom, 0px));
+  min-height: calc(100vh - 52px);
+  background: var(--paper);
+  box-shadow: 0 0 0 10px var(--paper);
+}
+
+/* 沉浸页（帖子详情 / 聊天 / 主页）：自己带头条，不要 App 顶栏和 tabBar */
+.mc-page.immersive {
+  margin: 0;
+  padding: 0 0 calc(12px + env(safe-area-inset-bottom, 0px));
+  min-height: 100vh;
+  box-shadow: none;
+}
+
+.mc-page *,
+.mc-page *::before,
+.mc-page *::after { box-sizing: border-box; }
+/* 用 :where() 把重置的选择器权重降到 0，后面的 .mc-btn / .mc-fab 才能正常生效 */
+.mc-page :where(h2, h3, p) { margin: 0; }
+.mc-page :where(button) {
+  font: inherit; color: inherit; cursor: pointer;
+  border: none; background: transparent; padding: 0;
+}
+.mc-page :where(input, textarea) { font: inherit; color: inherit; }
+/* 弹层是 Teleport 到 body 的，不在 .mc-page 里，重置也要覆盖一份 */
+.mc-theme :where(button) {
+  font: inherit; color: inherit; cursor: pointer;
+  border: none; background: transparent; padding: 0;
+}
+
+.mc-wrap { padding: 0 14px; }
+.mc-gap { height: 10px; }
+
+/* ---------- 顶栏 ---------- */
+.mc-top {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 50px;
+  padding: 0 8px 0 4px;
+  background: rgba(240, 247, 222, 0.94);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+.mc-back {
+  width: 38px; height: 38px; border-radius: 12px;
+  display: grid; place-items: center; font-size: 22px; line-height: 1;
+  color: var(--ink);
+}
+.mc-back:active { background: var(--mint); }
+.mc-top-title {
+  flex: 1; min-width: 0; font-size: 15px; font-weight: 800;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mc-top-act { font-size: 13px; font-weight: 700; color: var(--ink-2); padding: 6px 8px; }
+
+/* ---------- 分栏 ---------- */
+.mc-tabs {
+  display: flex; gap: 6px; padding: 8px 14px 4px;
+}
+.mc-tab {
+  flex: 0 0 auto;
+  padding: 6px 14px; border-radius: 999px;
+  font-size: 13px; font-weight: 700; color: var(--ink-2);
+  background: #fff; box-shadow: var(--shadow);
+}
+.mc-tab.on { background: var(--teal); color: var(--ink); }
+
+/* ---------- 卡片 ---------- */
+.mc-card {
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+  padding: 14px;
+}
+.mc-card + .mc-card { margin-top: 10px; }
+
+/* ---------- 头像 ---------- */
+.mc-av {
+  flex: 0 0 auto;
+  width: 40px; height: 40px; border-radius: 14px;
+  display: grid; place-items: center;
+  font-size: 16px; font-weight: 800; color: #2f3a20;
+  overflow: hidden;
+}
+.mc-av.sm { width: 30px; height: 30px; border-radius: 10px; font-size: 13px; }
+.mc-av.lg { width: 64px; height: 64px; border-radius: 22px; font-size: 24px; }
+.mc-av img { width: 100%; height: 100%; object-fit: cover; }
+
+/* ---------- 作者行 ---------- */
+.mc-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mc-col { flex: 1; min-width: 0; }
+.mc-name {
+  font-size: 14px; font-weight: 800; color: var(--ink);
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+}
+.mc-name span.n {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mc-uid { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mc-time { font-size: 11px; color: var(--muted); }
+.mc-badge {
+  font-size: 10px; font-weight: 700; color: #4d6b12;
+  background: var(--mint); border-radius: 6px; padding: 1px 5px;
+}
+
+/* ---------- 正文 ---------- */
+.mc-text {
+  margin-top: 10px; font-size: 14.5px; line-height: 1.62; color: var(--ink);
+  white-space: pre-wrap; word-break: break-word;
+}
+.mc-text.clamp {
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.mc-more { font-size: 13px; font-weight: 700; color: #5f7a1f; margin-top: 2px; }
+
+/* ---------- 图片九宫格 ---------- */
+.mc-imgs { margin-top: 10px; display: grid; gap: 4px; }
+.mc-imgs.g1 { grid-template-columns: 1fr; max-width: 74%; }
+.mc-imgs.g2 { grid-template-columns: 1fr 1fr; }
+.mc-imgs.g3 { grid-template-columns: repeat(3, 1fr); }
+.mc-img {
+  position: relative; width: 100%; padding-top: 100%;
+  border-radius: 12px; overflow: hidden; background: var(--mint);
+}
+.mc-imgs.g1 .mc-img { padding-top: 72%; }
+.mc-img img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block;
+}
+
+/* ---------- 视频 ---------- */
+.mc-video {
+  position: relative; margin-top: 10px; border-radius: 14px; overflow: hidden;
+  background: #000;
+}
+.mc-video video {
+  display: block; width: 100%; max-height: 62vh; background: #000;
+}
+.mc-video .play {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  background: rgba(0, 0, 0, 0.18); pointer-events: none;
+}
+.mc-video .play i {
+  width: 52px; height: 52px; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.9);
+  display: grid; place-items: center; font-style: normal; font-size: 22px; color: #171a14;
+  padding-left: 3px;
+}
+.mc-video .vtip {
+  position: absolute; right: 10px; top: 10px;
+  font-size: 11px; color: #fff; background: rgba(0, 0, 0, 0.45);
+  border-radius: 999px; padding: 2px 8px; pointer-events: none;
+}
+
+/* ---------- 操作条 ---------- */
+.mc-acts {
+  display: flex; align-items: center; gap: 18px;
+  margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line);
+}
+.mc-act {
+  display: flex; align-items: center; gap: 5px;
+  font-size: 13px; font-weight: 700; color: var(--ink-2);
+  padding: 2px 0; font-variant-numeric: tabular-nums;
+}
+.mc-act .i { font-size: 15px; line-height: 1; }
+.mc-act.on { color: #b8871a; }
+.mc-act.on .i { filter: saturate(1.4); }
+.mc-act:active { opacity: 0.6; }
+
+/* ---------- 按钮 ---------- */
+.mc-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 34px; padding: 0 16px; border-radius: 999px;
+  font-size: 13px; font-weight: 800;
+  background: var(--mint); color: var(--ink);
+}
+.mc-btn.primary { background: var(--teal); color: var(--ink); }
+.mc-btn.ghost { background: #fff; color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line); }
+.mc-btn.sm { height: 28px; padding: 0 12px; font-size: 12px; }
+.mc-btn.block { width: 100%; height: 44px; border-radius: 14px; }
+.mc-btn[disabled] { opacity: 0.5; }
+.mc-btn:active { transform: scale(0.98); }
+
+/* ---------- 空态 / 加载 ---------- */
+.mc-empty {
+  text-align: center; padding: 44px 20px; color: var(--muted); font-size: 13px;
+}
+.mc-empty .big { font-size: 30px; display: block; margin-bottom: 8px; opacity: 0.8; }
+.mc-loading { text-align: center; padding: 16px; color: var(--muted); font-size: 12.5px; }
+
+/* ---------- 悬浮发布按钮 ---------- */
+.mc-fab {
+  position: fixed; right: 16px;
+  bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+  width: 52px; height: 52px; border-radius: 50%;
+  background: var(--teal); color: var(--ink);
+  display: grid; place-items: center; font-size: 26px; line-height: 1;
+  box-shadow: 0 12px 26px rgba(122, 152, 40, 0.36);
+  z-index: 60;
+}
+.mc-fab:active { transform: scale(0.94); }
+
+/* ---------- 弹层 ---------- */
+.mc-mask {
+  position: fixed; inset: 0; background: rgba(20, 26, 14, 0.42);
+  /* 要盖住底部 tabBar（z-index 1000） */
+  z-index: 2000; display: flex; align-items: flex-end;
+}
+.mc-sheet {
+  width: 100%; background: var(--surface);
+  border-radius: 22px 22px 0 0;
+  padding: 16px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  max-height: 92vh; overflow-y: auto;
+}
+.mc-sheet-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 10px;
+}
+.mc-sheet-head h3 { font-size: 15px; font-weight: 800; }
+
+.mc-field {
+  width: 100%; background: #f7faee; border: 1px solid var(--line);
+  border-radius: 14px; padding: 10px 12px; font-size: 14px;
+  outline: none; resize: none; line-height: 1.6;
+}
+.mc-field:focus { border-color: var(--mint-2); background: #fff; }
+
+.mc-picks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.mc-pick {
+  position: relative; padding-top: 100%; border-radius: 12px; overflow: hidden;
+  background: var(--mint);
+}
+.mc-pick img, .mc-pick video {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+}
+.mc-pick .x {
+  position: absolute; top: 4px; right: 4px; width: 20px; height: 20px;
+  border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff;
+  font-size: 12px; line-height: 20px; text-align: center;
+}
+.mc-add {
+  position: relative; padding-top: 100%; border-radius: 12px;
+  border: 1px dashed var(--mint-2); background: #f7faee;
+  display: grid; place-items: center; font-size: 24px; color: #8a9a6a;
+}
+.mc-add span { position: absolute; inset: 0; display: grid; place-items: center; }
+
+/* ---------- 列表项 ---------- */
+.mc-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 0; border-bottom: 1px solid var(--line);
+}
+.mc-item:last-child { border-bottom: none; }
+.mc-dot {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--red); color: #fff; font-size: 11px; font-weight: 700;
+  display: grid; place-items: center;
+}
+
+/* ---------- 聊天气泡 ---------- */
+.mc-chat {
+  padding: 10px 14px calc(70px + env(safe-area-inset-bottom, 0px));
+  display: flex; flex-direction: column; gap: 10px;
+}
+.mc-msg { display: flex; gap: 8px; align-items: flex-end; }
+.mc-msg.me { flex-direction: row-reverse; }
+.mc-bubble {
+  max-width: 72%; padding: 9px 12px; border-radius: 14px;
+  background: #fff; font-size: 14px; line-height: 1.55;
+  word-break: break-word; white-space: pre-wrap;
+  box-shadow: var(--shadow);
+}
+.mc-msg.me .mc-bubble { background: var(--teal); }
+.mc-msg-time { font-size: 10px; color: var(--muted); margin: 0 4px 2px; }
+.mc-inputbar {
+  position: fixed; left: 0; right: 0;
+  bottom: 0;
+  display: flex; align-items: flex-end; gap: 8px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(10px);
+  border-top: 1px solid var(--line);
+  z-index: 50;
+}
+.mc-inputbar .mc-field { flex: 1; max-height: 96px; }
+.mc-send {
+  height: 38px; padding: 0 16px; border-radius: 12px;
+  background: var(--teal); font-weight: 800; font-size: 13px;
+}
+.mc-send[disabled] { opacity: 0.45; }
+
+/* ---------- 评论 ---------- */
+.mc-cmt { display: flex; gap: 9px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.mc-cmt:last-child { border-bottom: none; }
+.mc-cmt-body { flex: 1; min-width: 0; }
+.mc-cmt-text { font-size: 14px; line-height: 1.55; margin-top: 3px; white-space: pre-wrap; word-break: break-word; }
+.mc-cmt-meta { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.mc-cmt-meta .t { font-size: 11px; color: var(--muted); }
+.mc-cmt-act { font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.mc-cmt-act.on { color: #b8871a; }
+.mc-replybox { margin-top: 6px; background: #f7faee; border-radius: 12px; padding: 8px 10px; }
+.mc-reply { font-size: 13px; line-height: 1.55; padding: 3px 0; white-space: pre-wrap; word-break: break-word; }
+.mc-reply .who { color: #5f7a1f; font-weight: 700; }
+.mc-reply-more { font-size: 12px; font-weight: 700; color: #5f7a1f; margin-top: 4px; }
+.mc-replyto {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--ink-2); background: var(--mint);
+  border-radius: 10px; padding: 5px 10px; margin-bottom: 6px;
+}
+.mc-sorts { display: flex; gap: 14px; align-items: center; padding: 8px 0 2px; }
+.mc-sort { font-size: 12.5px; font-weight: 700; color: var(--muted); }
+.mc-sort.on { color: var(--ink); }
+.mc-sort.on::after { content: ''; display: block; height: 2px; background: var(--teal-dk); border-radius: 2px; margin-top: 2px; }

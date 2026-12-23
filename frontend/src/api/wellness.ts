@@ -226,15 +226,24 @@ export interface DayAudit {
 
 export interface NextPlanAction {
   day: string
+  day_index?: number
   field: string
   action: string
   reason: string
+  /** 命中的规则号，对应 AdaptRulebook.rules */
+  rule_id?: string
+  /** 阈值算式，例如「日均 < 目标 × 0.7（1400 ml）」 */
+  threshold?: string
+  /** 本次窗口的实际值，例如 { "3 天日均": "1500 ml" } */
+  window?: Record<string, string | number> | null
 }
 
 export interface NextPlan {
   day: string
   applied: boolean
   changed: boolean
+  /** 这轮覆盖几天（强信号 5 天，普通 3 天） */
+  days?: number
   actions: NextPlanAction[]
   notes: string[]
   headline: string
@@ -244,6 +253,30 @@ export interface NextPlan {
 /** 撤销某天的动态调整（恢复调整前快照） */
 export const revertAdapt = (date: string) =>
   post<{ ok: boolean; day: string; reverted: boolean }>('/day/adapt/revert', { date })
+
+/** 规则台账：每条调整的触发条件、参数、依据等级与出处 */
+export interface AdaptRule {
+  id: string
+  field: string
+  title: string
+  condition: string
+  action: string
+  params: Record<string, string | number>
+  levels: string[]
+  basis: string
+  adjustable?: string
+}
+export interface AdaptRulebook {
+  rules: AdaptRule[]
+  levels: Record<string, { label: string; note: string }>
+  window: { default_days: number; strong_days: number }
+}
+export const getAdaptRules = () => get<AdaptRulebook>('/day/adapt/rules')
+/** 手动把没重排成功的天重新排餐（同步），用于「目标改了菜没改」的补救 */
+export const replanAdapt = (date?: string) =>
+  post<{ ok: boolean; days: { day: string; ok: boolean; changed: string[] }[] }>(
+    '/day/adapt/replan', { date },
+  )
 
 export const getDaySummary = (date?: string) =>
   get<DaySummary>('/day/summary', date ? { date } : undefined)

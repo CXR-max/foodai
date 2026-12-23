@@ -97,18 +97,79 @@ export interface PlanDay {
   } | null
 }
 
+/** 动了的指标：旧值 → 新值，单位跟着走 */
+export interface AdaptTargetDiff {
+  key: string
+  label: string
+  unit: string
+  before: number | null
+  after: number | null
+}
+
+/** 运动处方的简要形态（只保留看得懂的字段） */
+export interface AdaptExerciseBrief {
+  type?: string | null
+  duration_min?: number | null
+  intensity?: string | null
+  calories_burned?: number | null
+  compensation?: boolean
+}
+
+/** 一餐的变化：菜名 + 克数，旧 → 新 */
+export interface AdaptMealDiff {
+  meal_type?: string | null
+  name?: string | null
+  before: string[]
+  after: string[]
+}
+
+/** 改动前后对照：目标 / 运动 / 睡眠 / 饮水 / 三餐 */
+export interface AdaptationDiff {
+  targets?: AdaptTargetDiff[]
+  exercise?: { changed: boolean; before: AdaptExerciseBrief[]; after: AdaptExerciseBrief[] }
+  sleep?: {
+    changed: boolean
+    before: { bedtime?: string | null; planned_h?: number | null }
+    after: { bedtime?: string | null; planned_h?: number | null }
+  }
+  water?: { changed: boolean; before: number | null; after: number | null }
+  meals?: AdaptMealDiff[]
+  /** 菜单重排状态：pending 还没跑、ok 已按新区间重排、failed 求解失败、none 不需要重排 */
+  replan?: 'pending' | 'ok' | 'failed' | 'none' | string
+}
+
 /** 动态调整留痕。before 是撤销用的整天快照，接口下发前已剥掉，这里不声明 */
 export interface DayAdaptation {
   /** 这份调整是哪天生效的；同一天不重复调整 */
   applied_at?: string
   /** 判定用的历史窗口（看哪几天） */
   window?: { from?: string; to?: string; days?: number } | null
+  /** 这轮调整覆盖几天（强信号会扩到 5 天） */
+  days?: number
+  /** 这轮用了哪几条规则，对应 /day/adapt/rules 的台账 */
+  rule_ids?: string[]
   /** 改了什么、为什么改，逐条对应到体检项 */
-  reasons?: { field: string; action: string; reason: string }[]
+  reasons?: AdaptReason[]
+  /** 改动前后对照，前端「改了什么」只读它 */
+  diff?: AdaptationDiff | null
   /** 改完之后还需要按新区间重排这天 */
   needs_replan?: boolean
+  /** 菜单重排是否成功；失败时 replan_failed=true，页面必须可见 */
+  replanned?: boolean
+  replan_failed?: boolean
   /** 用户已撤销，别再自动调回来 */
   reverted?: boolean
+}
+
+/** 一条调整理由：正文给人看，rule_id / window / threshold 给「凭什么」用 */
+export interface AdaptReason {
+  field: string
+  action: string
+  reason: string
+  rule_id?: string
+  threshold?: string
+  window?: Record<string, string | number> | null
+  levels?: string[]
 }
 
 export interface DayAdjustment {

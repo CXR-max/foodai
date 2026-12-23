@@ -1,185 +1,162 @@
 <script setup lang="ts">
-// 移动端「社区」：动态流（待接入）+ 排行榜小板块 + 奖励小板块
-// 排行榜与商城走既有接口，这里只做精简展示，完整页仍可点进去
-import { onMounted, ref } from 'vue'
+// 移动端「社区」首页：信息流 + 发帖入口 + 搜索/消息入口
+// 排行榜、商城这些仍从「我的」进，社区这边只留内容本身，避免首页又变成入口集合
+import '@/styles/community.css'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import * as pointsApi from '@/api/points'
-import type { RankItem } from '@/api/points'
-import * as rewardsApi from '@/api/rewards'
-import type { Reward } from '@/api/rewards'
+import { ElMessage } from 'element-plus'
+import * as api from '@/api/community'
+import type { Post } from '@/api/community'
+import PostCard from '@/components/community/PostCard.vue'
+import ComposeSheet from '@/components/community/ComposeSheet.vue'
 
 const router = useRouter()
-const ranks = ref<RankItem[]>([])
-const rewards = ref<Reward[]>([])
-const loading = ref(true)
+const tab = ref<'latest' | 'friends'>('latest')
+const list = ref<Post[]>([])
+const cursor = ref<number | null>(null)
+const hasMore = ref(false)
+const loading = ref(false)
+const firstLoad = ref(true)
+const composeOpen = ref(false)
+const unread = ref(0)
+const sentinel = ref<HTMLElement>()
 
-async function load() {
+let observer: IntersectionObserver | null = null
+let unreadTimer: number | undefined
+
+async function load(reset = false) {
+  if (loading.value) return
   loading.value = true
   try {
-    const [r, w] = await Promise.all([pointsApi.getLeaderboard(10), rewardsApi.getRewards()])
-    ranks.value = r
-    rewards.value = w.slice(0, 4)
-  } catch {
-    // 拦截器已提示
-  } finally {
+    const res = await api.getFeed({
+      tab: tab.value,
+      cursor: reset ? null : cursor.value,
+      limit: 10,
+    })
+    list.value = reset ? res.items : [...list.value, ...res.items]
+    cursor.value = res.next_cursor
+    hasMore.value = res.has_more
+  } catch { /* 拦截器已提示 */ } finally {
     loading.value = false
+    firstLoad.value = false
   }
 }
 
-const medal = (rank: number) => (rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `${rank}`)
+function refresh() {
+  cursor.value = null
+  return load(true)
+}
 
-onMounted(load)
+watch(tab, () => refresh())
+
+async function onLike(post: Post) {
+  // 先改本地再请求，弱网下点赞手感不粘滞；失败回滚
+  const snapshot = { liked: post.liked, like_count: post.like_count }
+  post.liked = !post.liked
+  post.like_count += post.liked ? 1 : -1
+  try {
+    const res = await api.likePost(post.id)
+    post.liked = res.liked
+    post.like_count = res.like_count
+  } catch {
+    post.liked = snapshot.liked
+    post.like_count = snapshot.like_count
+  }
+}
+
+async function onRemove(post: Post) {
+  try {
+    await api.deletePost(post.id)
+    list.value = list.value.filter(p => p.id !== post.id)
+    ElMessage.success('已删除')
+  } catch { /* 已提示 */ }
+}
+
+function onCreated(post: Post) {
+  list.value = [post, ...list.value]
+  tab.value = 'latest'
+}
+
+async function loadUnread() {
+  try {
+    const res = await api.getUnread()
+    unread.value = res.total
+  } catch { /* 忽略 */ }
+}
+
+onMounted(async () => {
+  await refresh()
+  loadUnread()
+  unreadTimer = window.setInterval(loadUnread, 30000)
+  observer = new IntersectionObserver((entries) => {
+    if (entries[0]?.isIntersecting && hasMore.value && !loading.value) load()
+  }, { rootMargin: '240px' })
+  if (sentinel.value) observer.observe(sentinel.value)
+})
+
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  if (unreadTimer) clearInterval(unreadTimer)
+})
 </script>
 
 <template>
-  <div class="m-page">
-    <!-- 动态流：待接入 -->
-    <section class="block">
-      <h3 class="block-title">大家的记录 <el-tag size="small" type="warning" effect="plain">待上线</el-tag></h3>
-      <div class="card muted">
-        <p class="hint">发布饮食 / 运动记录与心得、点赞和评论，需要新的社区表；上线后这里是信息流，你的分享也会出现在这里。</p>
-      </div>
-    </section>
+  <div class="mc-page">
+    <div class="bar">
+      <button class="mc-tab" :class="{ on: tab === 'latest' }" @click="tab = 'latest'">推荐</button>
+      <button class="mc-tab" :class="{ on: tab === 'friends' }" @click="tab = 'friends'">好友</button>
+      <span class="spacer" />
+      <button class="ibtn" title="找人" @click="router.push('/m/friends')">🔍</button>
+      <button class="ibtn" title="消息" @click="router.push('/m/messages')">
+        ✉️<i v-if="unread" class="reddot" />
+      </button>
+    </div>
 
-    <!-- 排行榜小板块 -->
-    <section class="block">
-      <h3 class="block-title">
-        排行榜
-        <el-button link type="primary" size="small" style="margin-left: auto" @click="router.push('/leaderboard')">
-          完整榜单 →
-        </el-button>
-      </h3>
-      <div v-if="loading" class="skeleton">加载中…</div>
-      <div v-else class="card">
-        <div v-for="r in ranks" :key="r.user_id" class="rank" :class="{ me: r.is_me }">
-          <span class="medal">{{ medal(r.rank) }}</span>
-          <span class="name">
-            {{ r.nickname }}
-            <el-tag v-if="r.equipped_title" size="small" effect="plain" type="success">{{ r.equipped_title }}</el-tag>
-          </span>
-          <b class="pts">{{ r.points_total }}</b>
+    <div class="mc-wrap feed">
+      <div v-if="firstLoad" class="mc-loading">加载中…</div>
+
+      <template v-else-if="list.length">
+        <PostCard
+          v-for="p in list" :key="p.id" :post="p"
+          @like="onLike" @remove="onRemove"
+          @open="router.push(`/m/post/${p.id}`)"
+          @comment="router.push(`/m/post/${p.id}`)"
+        />
+        <div ref="sentinel" class="mc-loading">
+          {{ loading ? '加载中…' : hasMore ? '上滑加载更多' : '没有更多了' }}
         </div>
-        <el-empty v-if="!ranks.length" description="还没有人上榜" :image-size="60" />
-      </div>
-    </section>
+      </template>
 
-    <!-- 奖励小板块 -->
-    <section class="block">
-      <h3 class="block-title">
-        奖励
-        <el-button link type="primary" size="small" style="margin-left: auto" @click="router.push('/mall')">
-          去兑换 →
-        </el-button>
-      </h3>
-      <div class="reward-grid">
-        <div v-for="w in rewards" :key="w.id" class="reward" @click="router.push('/mall')">
-          <div class="reward-icon">{{ w.icon }}</div>
-          <div class="reward-name">{{ w.name }}</div>
-          <div class="reward-cost">{{ w.points_cost }} 积分</div>
+      <div v-else class="mc-empty">
+        <span class="big">🍃</span>
+        {{ tab === 'friends' ? '好友还没发过动态，先去加几个好友' : '还没有人发动态，你来发第一条' }}
+        <div style="margin-top: 14px">
+          <button class="mc-btn primary" @click="composeOpen = true">发一条</button>
         </div>
       </div>
-      <div class="card muted" style="margin-top: 8px">
-        <p class="hint">成就徽章已并入奖励体系，解锁后在「我的」里可以查看和佩戴。</p>
-      </div>
-    </section>
+    </div>
+
+    <button class="mc-fab" @click="composeOpen = true">＋</button>
+    <ComposeSheet v-model="composeOpen" @created="onCreated" />
   </div>
 </template>
 
 <style scoped>
-/* ============ 设计 token（仅本页作用域，不动全局样式） ============ */
-.m-page {
-  --paper: #f0f7de;
-  --teal: #c2e07c;
-  --mint: #e9f3cc;
-  --mint-2: #d3e79f;
-  --ink: #171a14;
-  --ink-2: #3f4639;
-  --muted: #6d7565;
-  --line: #e6edd6;
-  --amber: #b8791a;
-  --r-lg: 22px;
-  --r-md: 16px;
-  --shadow: 0 10px 28px rgba(28, 36, 22, 0.07);
-
-  display: flex; flex-direction: column; gap: 12px;
-  margin: -10px 0 calc(-70px - env(safe-area-inset-bottom, 0px));
-  padding: 10px 0 calc(72px + env(safe-area-inset-bottom, 0px));
-  min-height: calc(100vh - 52px);
-  background: var(--paper);
-  box-shadow: 0 0 0 10px var(--paper);
-  color: var(--ink);
-  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC',
-    'Microsoft YaHei', sans-serif;
-  font-size: 14px;
-  line-height: 1.55;
-  -webkit-font-smoothing: antialiased;
+.bar {
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 14px 2px;
 }
-
-.block-title {
-  font-size: 14.5px; font-weight: 800; color: var(--ink);
-  margin: 8px 4px 8px; display: flex; align-items: center; gap: 6px;
+.spacer { flex: 1; }
+.ibtn {
+  width: 34px; height: 34px; border-radius: 12px;
+  display: grid; place-items: center; font-size: 16px;
+  position: relative;
 }
-.card {
-  background: #fff;
-  border-radius: var(--r-lg);
-  padding: 10px 14px;
-  box-shadow: var(--shadow);
+.ibtn:active { background: var(--mint); }
+.reddot {
+  position: absolute; top: 5px; right: 5px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--red); border: 1.5px solid var(--paper);
 }
-.card.muted { background: var(--mint); }
-
-/* ---------- 排行榜 ---------- */
-.rank {
-  display: flex; align-items: center; gap: 10px;
-  padding: 9px 0; border-bottom: 1px dashed var(--line); font-size: 13px;
-}
-.rank:last-child { border-bottom: none; }
-.rank.me {
-  background: var(--mint);
-  margin: 0 -14px;
-  padding: 9px 14px;
-  border-radius: 10px;
-  border-bottom: none;
-}
-.medal { width: 22px; text-align: center; color: var(--muted); font-size: 13px; }
-.name {
-  flex: 1; color: var(--ink); display: flex; align-items: center; gap: 6px;
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.pts { color: #5f7a1f; font-variant-numeric: tabular-nums; font-weight: 800; }
-
-/* ---------- 奖励 ---------- */
-.reward-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-.reward {
-  background: #fff;
-  border-radius: var(--r-md);
-  padding: 14px 12px;
-  box-shadow: var(--shadow);
-  text-align: center;
-  transition: transform 0.15s;
-}
-.reward:active { transform: scale(0.97); }
-.reward-icon { font-size: 22px; }
-.reward-name {
-  font-size: 13px; color: var(--ink); margin-top: 4px;
-  font-weight: 700;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.reward-cost { font-size: 12px; color: var(--amber); margin-top: 2px; font-weight: 700; }
-.hint { font-size: 12px; color: var(--muted); margin: 0; line-height: 1.75; }
-.skeleton { font-size: 13px; color: var(--muted); padding: 16px; text-align: center; }
-
-/* 标签 / 文字按钮 / 空状态：跟随本页配色 */
-.m-page :deep(.el-tag) {
-  --el-tag-bg-color: var(--mint);
-  --el-tag-border-color: var(--mint-2);
-  --el-tag-text-color: var(--ink-2);
-  border-radius: 8px;
-}
-.m-page :deep(.el-button.is-link) {
-  --el-button-text-color: #5f7a1f;
-  --el-button-hover-link-text-color: var(--ink);
-  font-weight: 700;
-}
-.m-page :deep(.el-empty) { padding: 14px 0; }
-.m-page :deep(.el-empty__description p) { font-size: 12.5px; color: var(--muted); }
+.feed { display: flex; flex-direction: column; gap: 10px; padding-top: 8px; }
 </style>
