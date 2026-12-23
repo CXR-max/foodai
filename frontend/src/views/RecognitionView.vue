@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 食物识别页：拖拽上传 → AI 识别 → 结果卡片 → 手动校准 → 保存为饮食记录
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -138,7 +139,7 @@ const correctForm = ref({ dish_name: '', portion_g: 200 })
 const correctIndex = ref<number | null>(null)   // 多菜时校准的是第几道
 const dishCount = computed(() => current.value?.result?.dishes?.length || 0)
 const saveLabel = computed(() => {
-  if (current.value?.food_record_id) return '✓ 已保存为饮食记录'
+  if (current.value?.food_record_id) return '已保存为饮食记录'
   return dishCount.value > 1 ? `保存为饮食记录（${dishCount.value} 道菜）` : '保存为饮食记录'
 })
 
@@ -364,7 +365,7 @@ async function rerunRec(row: Recognition) {
   rerunningId.value = row.id
   try {
     const r = await foodApi.rerunRecognition(row.id)
-    current.value = r        // ★ 右侧结果卡片直接展示重跑后的完整明细（克重/食材/营养）
+    current.value = r        //  右侧结果卡片直接展示重跑后的完整明细（克重/食材/营养）
     initConfirm()
     if (!r.is_food) {
       ElMessage.warning('重新识别完成：图片中未识别到食物')
@@ -511,7 +512,7 @@ onMounted(() => {
       <!-- 左：上传 + 图片 -->
       <el-col :span="10" :xs="24">
         <div class="page-card">
-          <h3 class="page-title">📷 拍一拍，识别食物</h3>
+          <h3 class="page-title"><AppIcon name="camera" :size="18" /> 拍一拍，识别食物</h3>
           <el-upload
             drag
             accept="image/jpeg,image/png,image/webp"
@@ -540,7 +541,7 @@ onMounted(() => {
       <!-- 右：识别结果 -->
       <el-col :span="14" :xs="24">
         <div class="page-card">
-          <h3 class="page-title">🔍 识别结果</h3>
+          <h3 class="page-title"><AppIcon name="search" :size="18" /> 识别结果</h3>
           <el-empty v-if="!current && !recognizing" description="上传图片后这里显示识别结果" :image-size="80" />
           <template v-else-if="current">
             <template v-if="current.is_food">
@@ -576,7 +577,7 @@ onMounted(() => {
                 置信度
                 <el-progress :percentage="Math.round(current.confidence * 100)" :stroke-width="12" status="success" style="flex:1" />
               </div>
-              <p v-if="current.result.vision.basis && !current.result.vision.corrected" class="basis">📏 {{ current.result.vision.basis }}</p>
+              <p v-if="current.result.vision.basis && !current.result.vision.corrected" class="basis"><AppIcon name="ruler" :size="18" /> {{ current.result.vision.basis }}</p>
 
               <div v-if="dishCount > 1" class="dishes-box">
                 <div class="dishes-title">这张图里识别到 {{ dishCount }} 道菜，合计 {{ current.result.nutrition.calories }} kcal</div>
@@ -727,7 +728,7 @@ onMounted(() => {
 
     <!-- 识别历史 -->
     <div class="page-card">
-      <h3 class="page-title">🕘 识别历史</h3>
+      <h3 class="page-title"><AppIcon name="clock" :size="18" /> 识别历史</h3>
 
       <!-- 手机：卡片列表 -->
       <div v-if="isMobile" class="hist-cards">
@@ -1137,6 +1138,91 @@ onMounted(() => {
   .form-row { flex-wrap: wrap; }
   .pager { justify-content: center; }
   .preview-box { flex-wrap: wrap; }
+}
+
+/* ============ 手机端：纸绿主题 ============ */
+@media (max-width: 768px) {
+  .upload-inner { padding: 18px 0; }
+  .upload-inner .tip { color: var(--muted); }
+  .preview { border-radius: 14px; }
+  .result-head { gap: 6px; }
+  .result-head .dish { font-size: 19px; font-weight: 800; color: var(--ink); }
+  .conf, .basis { color: var(--muted); font-size: 11.5px; }
+  .hl { color: var(--red); }
+  .budget { background: var(--mint); border-radius: 14px; padding: 9px 10px; }
+  .budget-text { color: var(--ink-2); }
+  .budget-text .over { color: var(--red); }
+  .budget-text .muted { color: var(--muted); }
+  .dishes-title { color: var(--ink-2); font-size: 12px; font-weight: 700; }
+  .dish-card, .hist-card {
+    background: #f7faee;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 11px 12px;
+  }
+  .dc-name { font-weight: 800; color: var(--ink); }
+  .dc-kcal { color: var(--amber); font-weight: 800; }
+  .dc-portion { color: var(--muted); }
+  .dc-warn { color: var(--red); }
+  .dc-btn { height: 32px; min-height: 32px; margin-top: 8px; box-shadow: none; }
+  .ing-list { background: var(--mint); border-radius: 14px; padding: 2px 12px; }
+  .ing-row { border-bottom: 1px dashed rgba(63, 70, 57, 0.12); color: var(--ink); font-size: 12.5px; }
+  .ing-row:last-child { border-bottom: none; }
+  .ing-label { color: var(--ink-2); }
+  .muted { color: var(--muted); }
+  .hist-name { font-weight: 700; color: var(--ink); font-size: 13.5px; }
+  .hist-kcal { color: var(--amber); font-weight: 800; }
+  .hist-time { color: var(--muted); }
+  .hist-thumb { border-radius: 12px; width: 58px; height: 58px; }
+  .hist-thumb-empty { background: var(--mint); color: var(--muted); }
+  .hist-row3 { gap: 6px; }
+  .hist-row3 :deep(.el-button) { height: 28px; min-height: 28px; padding: 0 10px; font-size: 11px; box-shadow: none; }
+
+  /* 保存弹窗：用途 / 方案比对 */
+  .usage-list { gap: 8px; }
+  .usage-item { border: 1px solid var(--line); border-radius: 14px; background: #fff; padding: 11px 12px; }
+  .usage-item.active { border-color: var(--teal-dk); background: var(--mint); box-shadow: 0 0 0 1px var(--teal-dk) inset; }
+  .usage-label { font-weight: 800; color: var(--ink); font-size: 13.5px; }
+  .usage-badge { background: var(--ink); color: var(--teal); border-radius: 999px; padding: 0 7px; line-height: 17px; font-weight: 800; }
+  .usage-desc, .usage-hint { color: var(--muted); font-size: 11px; }
+  .dlg-label { color: var(--ink-2); font-size: 12px; font-weight: 700; }
+  .check-card { border-radius: 14px; background: #f7faee; border-color: var(--line); padding: 10px 11px; }
+  .check-card.check-ok { border-color: #cfe29b; background: #f3f9e5; }
+  .check-card.check-partial { border-color: #ecd7b4; background: var(--amber-bg); }
+  .check-card.check-fail { border-color: #efcbc6; background: var(--red-bg); }
+  .check-badge { border-radius: 999px; font-weight: 800; background: #fff; }
+  .check-ok .check-badge { color: #6f9226; }
+  .check-partial .check-badge { color: var(--amber); }
+  .check-fail .check-badge { color: var(--red); }
+  .check-reason, .check-dish { color: var(--ink); }
+  .check-plan, .check-unit, .check-tip, .check-line.muted { color: var(--muted); }
+  .check-line { color: var(--ink-2); }
+  .check-ask { color: var(--ink-2); }
+  .check-foot { margin: 8px 0 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+  .check-btns :deep(.el-button) { box-shadow: none; }
+  .compare-box, .preview-box {
+    background: #f7faee;
+    border-radius: 14px;
+    border: 1px solid var(--line);
+  }
+  .compare-title, .compare-row { color: var(--ink-2); }
+  .compare-nums { color: var(--muted); }
+  .compare-nums .up { color: var(--red); }
+  .compare-nums .down { color: #6f9226; }
+  .compare-note { color: var(--muted); }
+  .form-label { color: var(--ink-2); font-weight: 700; font-size: 12.5px; }
+  .dlg-tip { color: var(--muted); font-size: 11.5px; }
+  .cand { border: 1px solid var(--line); border-radius: 14px; background: #fff; padding: 9px 12px; }
+  .cand:hover, .cand.active {
+    border-color: var(--teal-dk);
+    background: var(--mint);
+    box-shadow: 0 0 0 1px var(--teal-dk) inset;
+  }
+  .cand-name { color: var(--ink); font-weight: 800; font-size: 13px; }
+  .cand-meta { color: var(--muted); font-size: 11px; }
+  .cand-list { margin: 8px 0; }
+  .opt-extra { color: var(--muted); }
+  .portion-quick .muted { color: var(--muted); }
 }
 </style>
 

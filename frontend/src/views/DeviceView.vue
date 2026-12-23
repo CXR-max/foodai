@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 我的设备：绑定小米手环 → 同步数据 → 手机网页直接看
 // 三个数据来源，最终都落到后端同一张表，页面上不区分入口差别：
 //  1) 浏览器蓝牙直连（手机 Chrome）：实时读步数/心率/电量
@@ -50,17 +51,17 @@ function renderChart() {
     xAxis: {
       type: 'category',
       data: series.map((s) => s.date.slice(5)),
-      axisLabel: { fontSize: 10, color: '#909399', interval: isMobile.value ? 1 : 0 },
+      axisLabel: { fontSize: 10, color: '#8a937e', interval: isMobile.value ? 1 : 0 },
     },
-    yAxis: { type: 'value', axisLabel: { fontSize: 10, color: '#909399' }, splitLine: { lineStyle: { color: '#f0f2f5' } } },
+    yAxis: { type: 'value', axisLabel: { fontSize: 10, color: '#8a937e' }, splitLine: { lineStyle: { color: '#f0f4e6' } } },
     series: [{
       type: 'bar',
       data: series.map((s) => s.steps || 0),
       barMaxWidth: 18,
-      itemStyle: { color: '#409eff', borderRadius: [4, 4, 0, 0] },
+      itemStyle: { color: '#97c459', borderRadius: [4, 4, 0, 0] },
       markLine: {
         symbol: 'none', silent: true,
-        lineStyle: { color: '#e6a23c', type: 'dashed' },
+        lineStyle: { color: '#c9973a', type: 'dashed' },
         // 标签放轴内侧，避免贴右边被容器裁掉
         data: [{ yAxis: stepGoal.value, label: { formatter: '目标', fontSize: 10, position: 'insideStartTop' } }],
       },
@@ -504,10 +505,10 @@ const sleepDateText = computed(() => {
   return `${Number(d.slice(5, 7))} 月 ${Number(d.slice(8, 10))} 日晚`
 })
 const SLEEP_SEGMENTS = [
-  { key: 'deep', label: '深睡', color: '#4c6ef5' },
-  { key: 'light', label: '浅睡', color: '#91a7ff' },
-  { key: 'rem', label: '快速眼动', color: '#b197fc' },
-  { key: 'awake', label: '清醒', color: '#ced4da' },
+  { key: 'deep', label: '深睡', color: '#4f7f6a' },
+  { key: 'light', label: '浅睡', color: '#8fae45' },
+  { key: 'rem', label: '快速眼动', color: '#c9973a' },
+  { key: 'awake', label: '清醒', color: '#d9e2c8' },
 ] as const
 const sleepSegs = computed(() => {
   const d = sleepDetail.value
@@ -535,7 +536,7 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
     <!-- 今日手环数据（手机上的主角，接实时后数字会自己走） -->
     <div class="page-card hero">
       <div class="hero-head">
-        <h3 class="page-title" style="margin:0">⌚ 今日手环数据</h3>
+        <h3 class="page-title" style="margin:0"><AppIcon name="watch" :size="18" /> 今日手环数据</h3>
         <div class="hero-tags">
           <span class="live-tag" :class="{ off: !autoSync }">
             <i class="pulse" />{{ autoSync ? '实时同步中' : '已暂停' }}
@@ -550,8 +551,8 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
       <div class="hero-body">
         <div class="ring-wrap">
           <svg viewBox="0 0 120 120" class="ring">
-            <circle cx="60" cy="60" r="54" fill="none" stroke="#f0f2f5" stroke-width="9" />
-            <circle cx="60" cy="60" r="54" fill="none" stroke="#409eff" stroke-width="9"
+            <circle cx="60" cy="60" r="54" fill="none" stroke="#eef4df" stroke-width="9" />
+            <circle cx="60" cy="60" r="54" fill="none" stroke="#97c459" stroke-width="9"
                     stroke-linecap="round" :stroke-dasharray="heroDash"
                     transform="rotate(-90 60 60)" />
           </svg>
@@ -574,7 +575,7 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
       <!-- 心率迷你走势 + 数据来源说明 -->
       <div class="live-foot">
         <svg viewBox="0 0 100 40" preserveAspectRatio="none" class="spark">
-          <polyline v-if="hrSpark" :points="hrSpark" fill="none" stroke="#f56c6c"
+          <polyline v-if="hrSpark" :points="hrSpark" fill="none" stroke="#c96a5b"
                     stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round" />
         </svg>
         <span class="live-note">
@@ -588,7 +589,7 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
     <!-- 手机侧自动同步（C 方案：iPhone 快捷指令读 Apple 健康后定时上报） -->
     <div class="page-card sync-card">
       <div class="sync-head">
-        <h3 class="page-title" style="margin:0">📱 手环自动同步</h3>
+        <h3 class="page-title" style="margin:0"><AppIcon name="phone" :size="18" /> 手环自动同步</h3>
         <el-tag v-if="syncInfo?.configured" :type="syncInfo.is_stale ? 'warning' : (syncInfo.last_run?.status === 'failed' ? 'danger' : 'success')"
                 size="small" effect="dark">
           {{ syncInfo.is_stale ? '待手机上报' : (syncInfo.last_run?.status === 'failed' ? '上次失败' : '同步正常') }}
@@ -639,7 +640,7 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
 
     <!-- 近 7 天步数 -->
     <div class="page-card">
-      <h3 class="page-title">📊 近 7 天步数</h3>
+      <h3 class="page-title"><AppIcon name="chart" :size="18" /> 近 7 天步数</h3>
       <TrendChart :option="chartOption" height="200px" />
       <p class="sum-line">
         均值 <b>{{ summary?.avg_steps?.toLocaleString() || 0 }}</b> 步/天 ·
@@ -652,7 +653,7 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
     <!-- 睡眠记录卡（最近一晚的结构） -->
     <div class="page-card">
       <div class="sleep-head">
-        <h3 class="page-title" style="margin:0">😴 睡眠记录</h3>
+        <h3 class="page-title" style="margin:0"><AppIcon name="moon" :size="18" /> 睡眠记录</h3>
         <span v-if="sleepDateText" class="sleep-date">{{ sleepDateText }}</span>
       </div>
 
@@ -684,15 +685,15 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
 
     <!-- 操作区 -->
     <div class="page-card">
-      <h3 class="page-title">🔗 连接手环</h3>
+      <h3 class="page-title"><AppIcon name="link" :size="18" /> 连接手环</h3>
       <div class="action-row">
         <el-button
           v-if="!band.liveOn.value"
           type="primary" size="large" :loading="band.connecting.value" @click="connectBand">
-          {{ band.connecting.value ? '蓝牙连接中…' : '🥽 蓝牙连接手环（实时）' }}
+          {{ band.connecting.value ? '蓝牙连接中…' : '蓝牙连接手环（实时）' }}
         </el-button>
         <el-button v-else size="large" type="warning" plain @click="disconnectBand">
-          ⏻ 断开手环连接
+          <AppIcon name="power" :size="18" /> 断开手环连接
         </el-button>
         <el-button size="large" :icon="Upload" @click="pickFile">导入手环数据</el-button>
         <el-button size="large" :icon="VideoPlay" @click="simulate">生成演示数据</el-button>
@@ -701,8 +702,8 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
         <el-tag type="success" size="small" effect="dark">
           {{ band.reconnecting.value ? '重连中…' : '蓝牙实时中' }}
         </el-tag>
-        <span class="live-item">❤️ {{ band.liveHr.value ?? '—' }} 次/分</span>
-        <span class="live-item">🔋 {{ band.liveBattery.value != null ? `${band.liveBattery.value}%` : '—' }}</span>
+        <span class="live-item"><AppIcon name="heart" :size="18" /> {{ band.liveHr.value ?? '—' }} 次/分</span>
+        <span class="live-item"><AppIcon name="battery" :size="18" /> {{ band.liveBattery.value != null ? `${band.liveBattery.value}%` : '—' }}</span>
         <span class="live-name">{{ band.liveName.value }}</span>
       </div>
       <p class="action-tip">
@@ -733,7 +734,7 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
           <el-tag v-else type="info" size="small" effect="plain">未连接</el-tag>
         </div>
         <div class="device-meta">
-          <span v-if="d.battery != null" class="battery" :class="{ low: d.battery <= 20 }">🔋 {{ d.battery }}%</span>
+          <span v-if="d.battery != null" class="battery" :class="{ low: d.battery <= 20 }"><AppIcon name="battery" :size="18" /> {{ d.battery }}%</span>
           <span class="sync-time">{{ fmtDate(d.last_sync_at) }}（{{ SOURCE_LABEL[d.last_sync_source || ''] || '未同步' }}）</span>
         </div>
       </div>
@@ -1104,5 +1105,72 @@ function stateType(s: string): 'success' | 'warning' | 'danger' {
   /* 同步状态卡：4 列改 2 列，避免手机端数字被挤断行 */
   .sync-stats { grid-template-columns: repeat(2, 1fr); }
   .sync-actions :deep(.el-button) { flex: 1 1 45%; margin-left: 0; }
+}
+
+/* ============ 手机端：纸绿主题 ============ */
+@media (max-width: 768px) {
+  .hero-head { gap: 8px; }
+  .hero-tags { gap: 6px; }
+  .live-tag { color: #5d7c1f; background: var(--mint); border-radius: 999px; padding: 3px 9px; font-weight: 700; }
+  .live-tag .pulse { background: #6f9226; }
+  .live-tag.off { color: var(--muted); background: #f1f5e6; }
+  .live-tag.off .pulse { background: #b5bdac; }
+  .ring-num { font-size: 22px; color: var(--ink); font-weight: 800; }
+  .ring-label { color: var(--muted); }
+  .live-foot { border-top: 1px dashed var(--line); }
+  .live-note { color: var(--muted); }
+  .metric-grid { gap: 8px; }
+  .metric { background: var(--mint); border-radius: 14px; padding: 9px 10px; }
+  .metric .k { color: var(--muted); }
+  .metric b { color: var(--ink); font-weight: 800; }
+  .metric .u { color: var(--muted); }
+  .sum-line { color: var(--muted); }
+  .sum-line b { color: var(--ink); }
+  .sleep-date { color: var(--muted); }
+  .sleep-total b { color: var(--ink); font-weight: 800; }
+  .sleep-total span { color: var(--muted); }
+  .sleep-bar { background: #edf3df; }
+  .lg-item { color: var(--ink-2); }
+  .lg-item b { color: var(--ink); }
+  .sleep-comment { background: #f7faee; border-radius: 14px; color: var(--ink-2); }
+  .action-tip { color: var(--muted); }
+  .ble-status { background: #f7faee; border-radius: 14px; }
+  .ble-status-text { color: var(--ink-2); }
+  .live-bar { background: var(--mint); border-color: #d3e79f; border-radius: 14px; }
+  .live-item { color: #3f4639; font-weight: 700; }
+  .live-name { color: var(--muted); }
+  .diag-item { border-color: var(--line); border-radius: 14px; background: #fff; }
+  .diag-label { color: var(--ink); font-weight: 800; }
+  .diag-value { color: var(--ink-2); }
+  .diag-hint { color: var(--amber); }
+  .diag-advice { background: #f7faee; border-radius: 14px; color: var(--ink-2); }
+  .diag-advice code, .help-steps code { background: var(--mint); color: #4d6b12; }
+  .help-steps { color: var(--ink); font-size: 12.5px; }
+  .help-steps p { color: var(--muted); }
+  .scan-note { color: var(--muted); }
+  .device-head .device-name { color: var(--ink); font-weight: 800; }
+  .device-meta { color: var(--muted); }
+  .battery.low { color: var(--red); }
+  .device-today { background: #f7faee; border-radius: 14px; color: var(--ink-2); }
+  .device-actions { gap: 6px; }
+  .device-actions :deep(.el-button) { box-shadow: none; }
+  .empty-tip { color: var(--muted); font-size: 12px; }
+  .sync-stats { gap: 8px; }
+  .sync-stat { background: #f7faee; border-radius: 14px; padding: 9px 10px; }
+  .sync-stat .k { color: var(--muted); }
+  .sync-stat b { color: var(--ink); }
+  .ok-text { color: #6f9226; }
+  .err-text { color: var(--red); }
+  .warn-text { color: var(--amber); }
+  .sync-hint { background: var(--mint); border-radius: 14px; color: var(--ink-2); }
+  .sync-hint.warn-text { background: var(--amber-bg); }
+  .sync-cred { color: var(--muted); }
+  .sync-note { color: #9aa38f; }
+  .sync-actions :deep(.el-button), .action-row :deep(.el-button) { box-shadow: none; }
+  .setup-label { color: var(--ink); font-weight: 800; }
+  .setup-code { background: #f7faee; border-radius: 12px; color: var(--ink); }
+  .setup-sub { color: var(--muted); }
+  .setup-json { background: #f7faee; border-radius: 14px; color: var(--ink); }
+  .setup-foot { color: var(--muted); }
 }
 </style>

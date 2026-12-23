@@ -37,43 +37,88 @@ class CoachChatIn(BaseModel):
 
 
 def _context(db: Session, user: User) -> str:
-    """把今天的数据拼成一段给模型看的事实清单"""
+    """把今天的数据拼成一段给模型看的事实清单。
+
+    摄入/目标/运动/饮水/睡眠全部与日程页、我的页同源（diet_intake / day_context /
+    wellness），不再只读 FoodRecord 和档案旧值——否则教练说「还能吃 2000 kcal」，
+    日程却显示区间 1690~1970，用户会以为系统在乱说。
+    """
+    from app.services import day_context, diet_intake, wellness
+
     today = date.today()
     profile = db.query(HealthProfile).filter(HealthProfile.user_id == user.id).first()
-    intake = float(db.query(func.coalesce(func.sum(FoodRecord.calories), 0.0))
-                   .filter(FoodRecord.user_id == user.id, FoodRecord.eaten_date == today).scalar() or 0)
+    targets = day_context.targets_for_day(db, user.id, today)
+    intake_row = diet_intake.day_intake(db, user.id, today)
+    intake_kcal = round(float(intake_row.get("calories") or 0))
+    protein_g = round(float(intake_row.get("protein_g") or 0))
+
+    cmin = targets.get("calorie_min")
+    cmax = targets.get("calorie_max")
+    target = (cmax or targets.get("calorie_target")
+              or (profile.daily_calorie_target if profile else None) or 2000)
+
+    done_ex = (db.query(CheckIn)
+               .filter(CheckIn.user_id == user.id, CheckIn.check_date == today,
+                       CheckIn.check_type == "exercise", CheckIn.status == "done").all())
+    checkin_burn = round(sum(float(c.calories_burned or 0) for c in done_ex))
+
     rows = (db.query(DeviceMetric)
             .filter(DeviceMetric.user_id == user.id, DeviceMetric.metric_date == today).all())
-    steps = sum(r.steps or 0 for r in rows)
-    band_burn = sum(r.calories or 0 for r in rows)
-    checkin_burn = float(db.query(func.coalesce(func.sum(CheckIn.calories_burned), 0.0))
-                         .filter(CheckIn.user_id == user.id, CheckIn.check_type == "exercise",
-                                 CheckIn.status == "done", CheckIn.check_date == today).scalar() or 0)
+    steps = sum(int(r.steps or 0) for r in rows)
+    band_burn = round(sum(float(r.calories or 0) for r in rows))
+    steps_target = (f"{targets.get('steps_min') or 6000}~{targets.get('steps_max') or 10000} 步"
+                    if targets.get("steps_min") or targets.get("steps_max")
+                    else "暂无步数目标")
 
-    bmr = calc_bmr(profile.weight_kg, profile.height_cm, profile.age, profile.gender) if profile else None
-    factor = ACTIVITY_FACTORS.get((profile.activity_level if profile else "moderate") or "moderate", 1.55)
-    tdee = round(bmr * factor) if bmr else 2000
-    target = (profile.daily_calorie_target if profile and profile.daily_calorie_target else 2000)
+    sleep_log = wellness.day_sleep(db, user.id, today)
+    sleep_h = None
+    if sleep_log and sleep_log.duration_min:
+        sleep_h = round(sleep_log.duration_min / 60, 1)
+    else:
+        row = (db.query(DeviceMetric.sleep_minutes)
+               .filter(DeviceMetric.user_id == user.id,
+                       DeviceMetric.metric_date <= today,
+                       DeviceMetric.metric_date >= today - timedelta(days=13),
+                       DeviceMetric.sleep_minutes.isnot(None))
+               .order_by(DeviceMetric.metric_date.desc()).first())
+        if row and row[0]:
+            sleep_h = round(row[0] / 60, 1)
+    sleep_txt = f"{sleep_h:g} 小时" if sleep_h is not None else "未知"
 
-    last_sleep = (db.query(DeviceMetric.sleep_minutes)
-                  .filter(DeviceMetric.user_id == user.id,
-                          DeviceMetric.metric_date <= today,
-                          DeviceMetric.metric_date >= today - timedelta(days=13),
-                          DeviceMetric.sleep_minutes.isnot(None))
-                  .order_by(DeviceMetric.metric_date.desc()).first())
-    sleep_min = last_sleep[0] if last_sleep else None
-    sleep_txt = f"{sleep_min // 60} 小时 {sleep_min % 60} 分" if sleep_min else "未知"
+    water_ml = wellness.water_total(db, user.id, today)
+    water_target = int(targets.get("water_min_ml") or 2000)
+    water_max = targets.get("water_max_ml")
+
+    rx = targets.get("prescription") or {}
+    bmr = rx.get("bmr")
+    tdee = rx.get("tdee")
 
     goal_txt = {"lose": "减脂", "gain": "增肌", "maintain": "维持体重"}.get(
         (profile.goal if profile else "") or "maintain", "维持体重")
-    items = [
-        f"目标：{goal_txt}，每日热量目标 {target} kcal",
-        f"今日已摄入：{round(intake)} kcal",
-        f"今日活动消耗：{round(band_burn + checkin_burn)} kcal（手环 {round(band_burn)} + 打卡 {round(checkin_burn)}）",
-        f"基础代谢 {bmr or '未知'} kcal，按档案估算总消耗约 {tdee} kcal",
-        f"今日步数：{steps}（目标 8000）",
-        f"最近一晚睡眠：{sleep_txt}（目标 7.5 小时）",
-    ]
+    items = [f"目标：{goal_txt}，每日热量目标 {target} kcal"
+             + (f"（判定区间 {cmin}~{cmax} kcal）" if cmin and cmax else "")]
+    if intake_row.get("records") or intake_kcal:
+        left = round((cmax or target) - intake_kcal)
+        if left > 0:
+            items.append(f"今日已摄入：{intake_kcal} kcal（蛋白 {protein_g} g），"
+                         f"距热量上限还可摄入约 {left} kcal")
+        else:
+            items.append(f"今日已摄入：{intake_kcal} kcal（蛋白 {protein_g} g），"
+                         f"已超出上限约 {-left} kcal")
+    else:
+        items.append("今日已摄入：还没有饮食记录")
+    items.append(
+        f"今日运动消耗：{checkin_burn} kcal（完成运动 {len(done_ex)} 次）"
+        + (f"，手环活动消耗 {band_burn} kcal" if band_burn else "")
+    )
+    items.append(f"今日饮水：{water_ml} ml（目标 {water_target} ml"
+                 + (f"，上限 {water_max} ml" if water_max else "") + "）")
+    items.append(f"今日步数：{steps} 步（目标 {steps_target}）")
+    items.append(f"最近一晚睡眠：{sleep_txt}（目标 {targets.get('sleep_min_h') or 7}~"
+                 f"{targets.get('sleep_max_h') or 9} 小时）")
+    if bmr:
+        items.append(f"基础代谢 {round(bmr)} kcal"
+                     + (f"，按档案估算全天消耗约 {round(tdee)} kcal" if tdee else ""))
     if profile and profile.weight_kg:
         items.append(f"体重 {profile.weight_kg} kg，身高 {profile.height_cm or '未知'} cm")
     return "\n".join(f"- {x}" for x in items)

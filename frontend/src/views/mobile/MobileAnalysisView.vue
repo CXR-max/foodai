@@ -180,9 +180,9 @@ const SOURCE_LABEL: Record<string, string> = { manual: '手动录入', photo: '�
 const statusText = (s: string) => (s === 'high' ? '偏高' : s === 'low' ? '偏低' : '正常')
 
 const SECTIONS = [
-  { key: 'now', title: '现状', icon: 'pulse' },
+  { key: 'now', title: '现状', icon: 'chart' },
   { key: 'cause', title: '归因', icon: 'search' },
-  { key: 'forecast', title: '预测', icon: 'trend' },
+  { key: 'forecast', title: '预测', icon: 'insights' },
   { key: 'actions', title: '建议动作', icon: 'check' },
 ] as const
 

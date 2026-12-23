@@ -25,7 +25,7 @@ PATTERNS = [
 ]
 
 # 模板/占位符，放过
-ALLOW = re.compile(r"merged|get\(|\bxxx|your|example|示例|placeholder|<|>|\{|\}|\.\.\.")
+ALLOW = re.compile(r"merged|get\(|\bxxx|your|example|示例|placeholder|<|>|\{|\}|\.\.\.|change|replace", re.IGNORECASE)
 
 # 文件名本身就不该进仓库（只针对配置/证书类扩展名，避免误伤 check_secrets.py 这种代码文件）
 FORBIDDEN_NAMES = re.compile(
@@ -61,7 +61,8 @@ def main() -> int:
 
     problems: list[str] = []
     for path in target_files(args.staged):
-        if FORBIDDEN_NAMES.search(path):
+        # .env.example 等模板文件允许入库，但仍继续做内容扫描
+        if not path.lower().endswith(".example") and FORBIDDEN_NAMES.search(path):
             problems.append(f"{path}: 文件名像机密文件，不应该提交")
             continue
         if path.lower().endswith(SKIP_SUFFIX):

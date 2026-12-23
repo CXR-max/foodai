@@ -70,6 +70,7 @@ export interface EnergyResult {
   burn: {
     total: number; bmr: number; checkin: number; band: number
     activity: number; unit: string
+    baseline_activity?: number; extra_activity?: number; tdee?: number
   }
   gap: number
   verdict: string

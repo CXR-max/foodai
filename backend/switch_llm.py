@@ -158,7 +158,7 @@ def render(env: dict[str, str], profile: str, key: str | None) -> str:
 # 识膳智行 后端配置（改完需要重启后端才生效）
 # 本文件不入库（已在 .gitignore 中）
 # 当前模式：{p["name"]}
-# 切换方式：python switch_llm.py zhipu|qwen|local|mock   （或双击 切换模型.bat）
+# 切换方式：python switch_llm.py zhipu|qwen|local|mock
 # ============================================================
 
 # ---- 登录凭证 ----
@@ -251,7 +251,7 @@ def main() -> int:
         else:
             print(f"[注意] 还没保存 {KEY_SLOTS[profile]} — 现在仍是模拟模式。去这里申请：{PROFILES[profile]['apply_url']}")
             print(f"  拿到后执行：python switch_llm.py {profile} sk-你的key")
-    print("→ 请重启后端（关掉后端窗口，重新双击 启动.bat）")
+    print("→ 请重启后端（在 uvicorn 终端按 Ctrl+C 后重新启动）")
     return 0
 
 

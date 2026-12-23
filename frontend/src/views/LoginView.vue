@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 登录页：账号密码登录 + 人脸登录
 import { defineAsyncComponent, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -82,7 +83,7 @@ async function onFaceCaptured(images: string[]) {
 <template>
   <div class="auth-page">
     <el-card class="auth-card">
-      <h2 class="auth-title">🥗 识膳智行</h2>
+      <h2 class="auth-title"><AppIcon name="plate" :size="18" /> 识膳智行</h2>
       <p class="auth-sub">AI 健康管理平台 · 爱吃才是最好的营养师</p>
       <el-form
         ref="formRef"
@@ -113,7 +114,7 @@ async function onFaceCaptured(images: string[]) {
       <el-divider class="auth-divider">或</el-divider>
 
       <el-button class="face-btn" size="large" style="width: 100%" :loading="faceLoading" @click="openFace">
-        👤 人脸登录
+        <AppIcon name="user" :size="18" /> 人脸登录
       </el-button>
       <p class="face-note">
         首次使用需先用密码登录，在「我的」里绑定人脸

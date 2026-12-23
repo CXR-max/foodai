@@ -3,8 +3,11 @@ import { get, post } from './http'
 
 export interface User {
   id: number
+  uid?: number
   username: string
   nickname: string
+  avatar_url?: string | null
+  bio?: string | null
   points_total: number
 }
 

@@ -678,7 +678,10 @@ def _rebuild_day(db: Session, user_id: int, day_obj: PlanDay,
     if not ctx:
         return None
     try:
-        built = planner.build_day(ctx, day_obj.day_index, 7,
+        # 方案总天数按库里的实际天数取，不写死 7：3 天方案重排时第 3 天越界会被误拒
+        total_days = (db.query(PlanDay)
+                      .filter(PlanDay.plan_id == day_obj.plan_id).count()) or day_obj.day_index
+        built = planner.build_day(ctx, day_obj.day_index, total_days,
                                   _prior_plan_days(db, user_id, day_obj.date),
                                   targets_override=day_targets)
     except Exception as exc:  # noqa: BLE001 —— 求解不出就降级，别把处置卡死

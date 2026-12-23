@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     # ---- 方案引擎：llm=沿用原大模型/Mock 生成；solver=CP-SAT 约束求解器直接构造 ----
     # 回滚：.env 改回 PLAN_ENGINE=llm 即可（无需改代码）
     PLAN_ENGINE: str = "llm"
+    # 求解器单次限时（秒）：一次求解没在时限内找到解（UNKNOWN）会按降级链重试。
+    # 实测全量菜库下 8s 能让大多数天一次出解；过短（3s）会反复超时反而更慢。
+    SOLVER_TIME_LIMIT: float = 3.5
+    # 超时加时重试的时限（秒）：上一条没解出来时，用这个更长的窗口再解一次
+    SOLVER_TIMEOUT_RETRY_LIMIT: float = 10.0
 
     # 云端（文字 + 视觉共用一套；智谱开放平台 https://open.bigmodel.cn 免费申请 key）
     CLOUD_BASE_URL: str = "https://open.bigmodel.cn/api/paas/v4"

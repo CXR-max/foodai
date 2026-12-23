@@ -127,31 +127,51 @@ def _compare_dict(db: Session, w: Workout) -> dict | None:
 
 def _sync_checkin(db: Session, user: User, day: date, sport_type: str,
                   duration_min: int, calories: float, intensity: str,
-                  met: float | None, burn_detail: dict | None) -> tuple[CheckIn, int]:
+                  met: float | None, burn_detail: dict | None) -> tuple[CheckIn | None, int]:
     """把运动记录同步成当天的打卡任务（返回 打卡行 + 本次实得积分）
 
-    只有"今天"的运动才给积分并联动打卡；补录历史只存记录，避免刷分。
+    只有「今天」的运动才联动打卡与积分：
+    - 当天有方案导入的待完成运动任务 → 直接完成它
+    - 没有待完成任务 → 复用当天已有的运动打卡（避免同一天多条重复打卡），
+      没有才新建一条 workout 打卡
+    - 补录历史只落 workouts 记录，不在过去的日期补出打卡（否则污染月历与连续天数）
     """
     is_today = day == date.today()
+    if not is_today:
+        return None, 0
 
     # 1) 当天有方案导入的待完成运动任务 → 直接完成它
-    c = None
-    if is_today:
+    c = (db.query(CheckIn)
+         .filter(CheckIn.user_id == user.id, CheckIn.check_date == day,
+                 CheckIn.check_type == "exercise", CheckIn.status == "pending")
+         .order_by(CheckIn.created_at.asc()).first())
+
+    completed_pending = c is not None
+    created = False
+    merged = False
+    if c is None:
+        # 2) 没有待完成任务：复用当天已有的已完成运动打卡（同一天多次运动合并到一条）
         c = (db.query(CheckIn)
              .filter(CheckIn.user_id == user.id, CheckIn.check_date == day,
-                     CheckIn.check_type == "exercise", CheckIn.status == "pending")
-             .order_by(CheckIn.created_at.asc()).first())
-
-    created = False
-    if c is None:
-        # 2) 没有待完成任务：新建一条"运动记录"打卡（仪表盘/统计都读这张表）
-        c = CheckIn(user_id=user.id, check_date=day, check_type="exercise",
-                    task_key="workout", status="done",
-                    exercise_type=sport_type, duration_min=duration_min,
-                    calories_burned=calories, intensity=intensity,
-                    met_used=met, burn_detail=(burn_detail or {}) | {"source": "运动记录自动同步"})
-        db.add(c)
-        created = True
+                     CheckIn.check_type == "exercise", CheckIn.status == "done")
+             .order_by(CheckIn.id.asc()).first())
+        if c is None:
+            c = CheckIn(user_id=user.id, check_date=day, check_type="exercise",
+                        task_key="workout", status="done",
+                        exercise_type=sport_type, duration_min=duration_min,
+                        calories_burned=calories, intensity=intensity,
+                        met_used=met, burn_detail=(burn_detail or {}) | {"source": "运动记录自动同步"})
+            db.add(c)
+            created = True
+        else:
+            c.duration_min = int(c.duration_min or 0) + int(duration_min or 0)
+            c.calories_burned = float(c.calories_burned or 0) + float(calories or 0)
+            c.intensity = intensity or c.intensity
+            c.met_used = met or c.met_used
+            detail = dict(c.burn_detail or {})
+            detail.update({"source": "运动记录自动同步（同日多次合并）"})
+            c.burn_detail = detail
+            merged = True
     else:
         c.status = "done"
         c.exercise_type = sport_type
@@ -164,27 +184,30 @@ def _sync_checkin(db: Session, user: User, day: date, sport_type: str,
     db.flush()
 
     pts = 0
-    if is_today:
-        if created:
-            # 日常运动：每日首次 +2（同一天再跑只记录不给分）
-            pts = points.award(db, user, "manual_checkin", once_per_day=True,
-                               description=f"运动记录：{sport_type} {duration_min} 分钟",
-                               ref_type="exercise") or 0
-        else:
-            pts = points.award(db, user, "task_exercise",
-                               description=f"完成方案运动任务：{sport_type}",
-                               ref_type="checkin", ref_id=c.id) or 0
-            # 当天任务全部完成 → 额外 +10（每天一次）
-            remaining = (db.query(CheckIn)
-                         .filter(CheckIn.user_id == user.id, CheckIn.check_date == day,
-                                 CheckIn.status == "pending").count())
-            if remaining == 0:
-                pts += points.award(db, user, "task_all_done_bonus",
-                                    description=f"{day} 方案任务全部完成 🎉",
-                                    once_per_day=True) or 0
+    if created:
+        # 日常运动：每日首次 +2（同一天再跑只合并记录不给分）
+        pts = points.award(db, user, "manual_checkin", once_per_day=True,
+                           description=f"运动记录：{sport_type} {duration_min} 分钟",
+                           ref_type="exercise") or 0
         c.points_awarded = pts
+    elif completed_pending:
+        pts = points.award(db, user, "task_exercise",
+                           description=f"完成方案运动任务：{sport_type}",
+                           ref_type="checkin", ref_id=c.id) or 0
+        c.points_awarded = (c.points_awarded or 0) + pts
+        # 当天任务全部完成 → 额外 +10（每天一次）
+        remaining = (db.query(CheckIn)
+                     .filter(CheckIn.user_id == user.id, CheckIn.check_date == day,
+                             CheckIn.status == "pending").count())
+        if remaining == 0:
+            pts += points.award(db, user, "task_all_done_bonus",
+                                description=f"{day} 方案任务全部完成 🎉",
+                                once_per_day=True) or 0
+        # 任务全部完成也可能解锁成就
         unlock_all(db, user)
-    return c, pts
+    elif not merged:
+        pass
+    return c, pts if is_today else 0
 
 
 @router.post("")

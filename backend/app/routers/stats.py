@@ -13,26 +13,15 @@ from app.models.user import User
 from app.models.weight_log import WeightLog
 from app.models.device import DeviceMetric
 from app.services import diet_intake
-from app.services.nutrition import calc_bmr
+from app.services.nutrition import ACTIVITY_FACTORS, calc_bmr
 
 router = APIRouter(prefix="/stats", tags=["数据统计"])
 
 
 def calc_streak(db: Session, user_id: int) -> int:
-    """连续打卡天数：从今天（或昨天）往前数连续有已完成打卡的天数"""
-    dates = [row[0] for row in db.query(CheckIn.check_date).filter(
-        CheckIn.user_id == user_id, CheckIn.status == "done").distinct().all()]
-    if not dates:
-        return 0
-    done_days = set(dates)
-    today = date.today()
-    start = today if today in done_days else today - timedelta(days=1)
-    streak = 0
-    d = start
-    while d in done_days:
-        streak += 1
-        d -= timedelta(days=1)
-    return streak
+    """连续打卡天数：统一复用成就模块的「当天任务全部完成」口径。"""
+    from app.services.achievements import calc_streak as _calc_streak
+    return _calc_streak(db, user_id)
 
 
 @router.get("/overview")
@@ -249,15 +238,23 @@ def energy_balance(user: User = Depends(get_current_user), db: Session = Depends
     band_sleep = max((int(m.sleep_minutes or 0) for m in band_rows), default=0)
     band_source = band_rows[0].source if band_rows else None
 
-    # 3) 基础代谢：按用户档案用 Mifflin-St Jeor 算，档案不全时给温和兜底值
-    profile = db.query(HealthProfile).filter(HealthProfile.user_id == user.id).first()
-    bmr = None
-    if profile:
-        bmr = calc_bmr(profile.weight_kg, profile.height_cm, profile.age, profile.gender)
-    bmr = int(bmr or 1500)
+    # 3) 消耗基线：优先用处方现算的 BMR / TDEE（含日常活动系数），
+    # 仅叠加「超过日常基线」的运动，否则 BMR+运动 会把总消耗算低、缺口虚高。
+    from app.services import day_context
 
+    profile = db.query(HealthProfile).filter(HealthProfile.user_id == user.id).first()
+    targets = day_context.targets_for_day(db, user.id, today)
+    rx = targets.get("prescription") or {}
+    bmr = rx.get("bmr")
+    if not bmr:
+        bmr = calc_bmr(profile.weight_kg, profile.height_cm, profile.age, profile.gender) if profile else None
+    bmr = int(round(bmr or 1500))
+    factor = ACTIVITY_FACTORS.get((profile.activity_level if profile else "moderate") or "moderate", 1.55)
+    tdee = int(round(rx.get("tdee") or bmr * factor))
+    baseline_activity = max(0, tdee - bmr)
     activity = checkin_burn + band_burn
-    total_burn = bmr + activity
+    extra_activity = max(0, activity - baseline_activity)
+    total_burn = bmr + baseline_activity + extra_activity
     gap = intake_kcal - total_burn
     target = int(profile.daily_calorie_target) if profile and profile.daily_calorie_target else None
 
@@ -277,9 +274,12 @@ def energy_balance(user: User = Depends(get_current_user), db: Session = Depends
         "burn": {
             "total": total_burn,
             "bmr": bmr,
+            "baseline_activity": baseline_activity,
+            "tdee": tdee,
             "checkin": checkin_burn,
             "band": band_burn,
             "activity": activity,
+            "extra_activity": extra_activity,
             "unit": "kcal",
         },
         "gap": gap,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 移动端「计划」：生成计划 + 我的计划（进行中 / 历史方案分开；历史可查看、沿用、再导入）
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -18,16 +19,17 @@ const busyId = ref<number | null>(null)
 const activeReview = ref<PlanReview | null>(null)
 
 const STATUS_LABEL: Record<string, string> = {
-  active: '进行中', scheduled: '待开始', archived: '历史方案', draft: '草稿',
+  active: '进行中', scheduled: '待开始', expired: '已结束', archived: '历史方案', draft: '草稿',
 }
 
 // 进行中 = 已到开始日、正在执行的那一份
 const currentPlans = computed(() =>
-  plans.value.filter((p) => p.status === 'active' && p.phase !== 'scheduled'))
+  plans.value.filter((p) => p.status === 'active' && p.phase !== 'scheduled' && p.phase !== 'expired'))
 // 待开始 = 提前排好的下一期，到点自动接上，期间不抢当前方案的位子（也不会把它归档）
 const scheduledPlans = computed(() =>
   plans.value.filter((p) => p.status === 'active' && p.phase === 'scheduled'))
-const historyPlans = computed(() => plans.value.filter((p) => p.status !== 'active'))
+const historyPlans = computed(() =>
+  plans.value.filter((p) => p.status !== 'active' || p.phase === 'expired'))
 
 const now = new Date()
 const todayStr = `${now.getFullYear()}-${`${now.getMonth() + 1}`.padStart(2, '0')}-${`${now.getDate()}`.padStart(2, '0')}`
@@ -44,7 +46,7 @@ async function load() {
   try {
     plans.value = await planApi.getPlans()
     // 进行中的方案实时算一次执行进度（通常只有一份）
-    const active = plans.value.find((p) => p.status === 'active' && p.phase !== 'scheduled')
+    const active = plans.value.find((p) => p.status === 'active' && p.phase !== 'scheduled' && p.phase !== 'expired')
     activeReview.value = active
       ? await planApi.getPlanReview(active.id).catch(() => null)
       : null
@@ -55,6 +57,13 @@ async function load() {
 
 function openDetail(plan: Plan) {
   detailId.value = plan.id
+}
+
+/** 生成完成：方案已自动导入本周日程，直接进详情看排期 */
+async function onGenerated(planId: number) {
+  tab.value = 'mine'
+  await load()
+  if (planId) detailId.value = planId
 }
 
 /** 历史方案重新导入：会置为进行中、日期顺延到今天，当前方案自动归档 */
@@ -120,7 +129,7 @@ onMounted(load)
             <b>定计划前，先拍一张</b>
             <span>看看这餐大概多少热量</span>
           </div>
-          <el-button type="success" size="small" round @click="router.push('/recognition')">📷 识别热量</el-button>
+          <el-button type="success" size="small" round @click="router.push('/recognition')"><AppIcon name="camera" :size="18" /> 识别热量</el-button>
         </div>
 
         <div v-if="loading" class="skeleton">加载中…</div>
@@ -144,6 +153,7 @@ onMounted(load)
               <div class="pc-range">
                 {{ p.start_date }} → {{ p.end_date || '—' }} · 共 {{ p.days_count || 0 }} 天
                 <span v-if="p.plan_version && p.plan_version > 1" class="reuse-flag">v{{ p.plan_version }}</span>
+                <span v-if="p.targets_drift" class="drift-flag" title="档案体重或目标变化，当前判定口径已变，建议重新生成">口径已变</span>
               </div>
               <div v-if="p.reactivated_at" class="reactivate-bar">
                 <span class="rb-icon">↻</span>
@@ -198,13 +208,14 @@ onMounted(load)
             <div v-for="p in historyPlans" :key="p.id" class="plan-card history">
               <div class="pc-head" @click="openDetail(p)">
                 <b>{{ p.title }}</b>
-                <el-tag size="small" type="info" effect="plain">{{ STATUS_LABEL[p.status] || p.status }}</el-tag>
+                <el-tag size="small" :type="p.phase === 'expired' ? 'warning' : 'info'" effect="plain">{{ (p.phase && STATUS_LABEL[p.phase]) || STATUS_LABEL[p.status] || p.status }}</el-tag>
               </div>
               <div class="pc-range" @click="openDetail(p)">
                 {{ p.start_date }} → {{ p.end_date || '—' }} · {{ p.days_count || 0 }} 天
                 <span v-if="p.reused_from" class="reuse-flag">沿用</span>
                 <span v-if="p.reactivated_at" class="reactivate-flag">曾重新启用</span>
                 <span v-if="p.start_date && p.end_date && p.end_date < todayStr" class="expired-flag">已过期</span>
+                <span v-if="p.targets_drift" class="drift-flag" title="档案体重或目标变化，当前判定口径已变，建议重新生成">口径已变</span>
               </div>
               <!-- 这一期做的怎么样：停用后自动生成 -->
               <div v-if="p.review_score != null" class="pc-review" @click="openDetail(p)">
@@ -227,7 +238,7 @@ onMounted(load)
 
       <!-- 生成计划：复用原方案页的向导（只保留生成部分） -->
       <template v-else>
-        <PlansView generation-only />
+        <PlansView generation-only @generated="onGenerated" />
       </template>
     </template>
   </div>
@@ -256,7 +267,7 @@ onMounted(load)
 
   /* 吃掉 el-main 的 10px 内边距与底部 tabBar 预留 */
   margin: -10px 0 calc(-70px - env(safe-area-inset-bottom, 0px));
-  padding: 10px 16px calc(72px + env(safe-area-inset-bottom, 0px));
+  padding: 10px 16px calc(88px + env(safe-area-inset-bottom, 0px));
   min-height: calc(100vh - 52px);
   background: var(--paper);
   box-shadow: 0 0 0 10px var(--paper);
@@ -352,6 +363,15 @@ onMounted(load)
   font-weight: 800;
   color: var(--red);
   background: #fdeeec;
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+.drift-flag {
+  margin-left: 6px;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--amber);
+  background: #fbf4e7;
   border-radius: 6px;
   padding: 1px 6px;
 }

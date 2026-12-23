@@ -2,12 +2,13 @@
 // 帖子详情：正文 + 评论
 // 评论默认折叠（只给高赞，最多 3 条；没高赞就给最新），点开后可在「最新 / 点赞」之间切换
 import '@/styles/community.css'
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as api from '@/api/community'
 import type { Comment, CommentMode, Post, Reply } from '@/api/community'
 import PostCard from '@/components/community/PostCard.vue'
+import AppIcon from '@/components/AppIcon.vue'
 import { assetUrl } from '@/api/http'
 import { avatarColor, initial, timeAgo } from '@/utils/community'
 
@@ -25,8 +26,6 @@ const loading = ref(false)
 const input = ref('')
 const replyTarget = ref<{ rootId: number; userId: number; name: string } | null>(null)
 const sending = ref(false)
-
-const title = computed(() => `${total.value} 条评论`)
 
 async function loadPost() {
   try {
@@ -95,7 +94,8 @@ async function likeComment(c: Comment | Reply) {
 
 function startReply(c: Comment | Reply) {
   const rootId = 'parent_id' in c && c.parent_id ? c.parent_id : c.id
-  replyTarget.value = { rootId, userId: c.author.id, name: c.author.nickname }
+  const author = c.author as { id?: number; uid?: number; nickname: string }
+  replyTarget.value = { rootId, userId: author.id ?? author.uid ?? 0, name: author.nickname }
   nextTick(() => document.getElementById('cmt-input')?.focus())
 }
 
@@ -138,68 +138,80 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="mc-page immersive">
+  <div class="mc-page immersive has-bar">
     <div class="mc-top">
-      <button class="mc-back" @click="router.back()">‹</button>
-      <div class="mc-top-title">动态</div>
-      <button v-if="post" class="mc-top-act" @click="router.push(`/m/user/${post.author.uid}`)">
-        看主页
+      <button class="mc-back" type="button" aria-label="返回" @click="router.back()">
+        <AppIcon name="back" :size="19" :stroke="2.1" />
+      </button>
+      <div class="mc-top-title">动态详情</div>
+      <button v-if="post" class="mc-top-act" type="button" @click="router.push(`/m/user/${post.author.uid}`)">
+        <AppIcon name="user" :size="14" :stroke="1.9" /> 看主页
       </button>
     </div>
 
-    <div class="mc-wrap" style="padding-top: 10px">
+    <div class="mc-wrap" style="padding-top: 4px">
       <PostCard
         v-if="post" :post="post" detail
         @like="onLike" @comment="() => {}" @open="() => {}" @remove="() => router.back()"
+        @user="router.push(`/m/user/${post.author.uid}`)"
       />
     </div>
 
     <section class="mc-wrap cbar">
-      <h2 class="h">{{ title }}</h2>
+      <div class="cbar-l">
+        <span class="cbar-ic"><AppIcon name="comment" :size="14" :stroke="1.9" /></span>
+        <h2>评论<span v-if="total" class="cnt">{{ total }}</span></h2>
+      </div>
       <div v-if="mode !== 'preview'" class="mc-sorts">
-        <button class="mc-sort" :class="{ on: mode === 'latest' }" @click="switchMode('latest')">最新</button>
-        <button class="mc-sort" :class="{ on: mode === 'hot' }" @click="switchMode('hot')">点赞</button>
+        <button class="mc-sort" :class="{ on: mode === 'latest' }" type="button" @click="switchMode('latest')">最新</button>
+        <button class="mc-sort" :class="{ on: mode === 'hot' }" type="button" @click="switchMode('hot')">点赞</button>
       </div>
     </section>
 
     <section class="mc-wrap">
-      <div v-if="!comments.length && !loading" class="mc-empty">还没有评论，来说两句</div>
+      <div v-if="!comments.length && !loading" class="mc-card cmt-empty">
+        <div class="mc-empty">
+          <span class="big"><AppIcon name="comment" :size="26" :stroke="1.8" /></span>
+          <b class="et">还没有评论</b>
+          <div class="s-hint">来说两句，给 TA 一点鼓励</div>
+        </div>
+      </div>
 
-      <div v-else class="mc-card">
+      <div v-else class="mc-card cmt-card">
         <div v-for="c in comments" :key="c.id" class="mc-cmt">
-          <div class="mc-av sm" :style="{ background: avatarColor(c.author.uid) }">
+          <button class="mc-av sm" type="button" :style="{ background: avatarColor(c.author.uid) }" @click="router.push(`/m/user/${c.author.uid}`)">
             <img v-if="c.author.avatar_url" :src="assetUrl(c.author.avatar_url)" alt="">
             <template v-else>{{ initial(c.author.nickname) }}</template>
-          </div>
+          </button>
           <div class="mc-cmt-body">
             <div class="mc-name">
-              <span class="n" @click="router.push(`/m/user/${c.author.uid}`)">{{ c.author.nickname }}</span>
+              <span class="n" role="button" tabindex="0" @click="router.push(`/m/user/${c.author.uid}`)" @keydown.enter.prevent="router.push(`/m/user/${c.author.uid}`)">{{ c.author.nickname }}</span>
               <span class="mc-badge">#{{ c.author.uid }}</span>
             </div>
             <p class="mc-cmt-text">{{ c.body }}</p>
             <div class="mc-cmt-meta">
               <span class="t">{{ timeAgo(c.created_at) }}</span>
-              <button class="mc-cmt-act" :class="{ on: c.liked }" @click="likeComment(c)">
-                {{ c.liked ? '♥' : '♡' }}{{ c.like_count || '' }}
+              <button class="mc-cmt-act" :class="{ on: c.liked }" type="button" @click="likeComment(c)">
+                <AppIcon :name="c.liked ? 'heart_fill' : 'heart'" :size="13" :stroke="1.9" />{{ c.like_count || '赞' }}
               </button>
-              <button class="mc-cmt-act" @click="startReply(c)">回复</button>
-              <button v-if="c.is_mine || post?.is_mine" class="mc-cmt-act" @click="removeComment(c)">删除</button>
+              <button class="mc-cmt-act" type="button" @click="startReply(c)">回复</button>
+              <button v-if="c.is_mine || post?.is_mine" class="mc-cmt-act danger" type="button" @click="removeComment(c)">删除</button>
             </div>
 
             <div v-if="c.reply_count" class="mc-replybox">
               <div v-for="r in c.replies" :key="r.id" class="mc-reply">
                 <span class="who">{{ r.author.nickname }}</span>
                 <template v-if="r.reply_to && r.reply_to.id !== r.author.id">
-                  <span style="color: var(--muted)"> 回复 </span>
+                  <span class="to"> 回复 </span>
                   <span class="who">{{ r.reply_to.nickname }}</span>
                 </template>
                 ：{{ r.body }}
-                <button class="mc-cmt-act" style="margin-left: 6px" @click="likeComment(r)">
-                  {{ r.liked ? '♥' : '♡' }}{{ r.like_count || '' }}
+                <button class="mc-cmt-act r-act" :class="{ on: r.liked }" type="button" @click="likeComment(r)">
+                  <AppIcon :name="r.liked ? 'heart_fill' : 'heart'" :size="12" :stroke="1.9" />{{ r.like_count || '' }}
                 </button>
-                <button class="mc-cmt-act" style="margin-left: 6px" @click="startReply(r)">回复</button>
+                <button class="mc-cmt-act r-act" type="button" @click="startReply(r)">回复</button>
               </div>
-              <button v-if="c.reply_count > c.replies.length" class="mc-reply-more" @click="expandReplies(c)">
+              <button v-if="c.reply_count > c.replies.length" class="mc-reply-more" type="button" @click="expandReplies(c)">
                 查看全部 {{ c.reply_count }} 条回复
               </button>
             </div>
@@ -209,40 +221,67 @@ onMounted(async () => {
 
       <button
         v-if="mode === 'preview' && total > comments.length"
-        class="mc-btn ghost block" style="margin-top: 10px"
-        @click="expand"
+        class="mc-btn ghost block more-btn"
+        type="button" @click="expand"
       >
         查看全部 {{ total }} 条评论
       </button>
       <button
         v-else-if="mode !== 'preview' && hasMore"
-        class="mc-btn ghost block" style="margin-top: 10px"
-        :disabled="loading" @click="loadComments(false)"
+        class="mc-btn ghost block more-btn"
+        type="button" :disabled="loading" @click="loadComments(false)"
       >
         {{ loading ? '加载中…' : '加载更多' }}
       </button>
-      <div style="height: 70px" />
     </section>
 
     <div class="mc-inputbar">
-      <div style="flex: 1; min-width: 0">
+      <div class="ibar-main">
         <div v-if="replyTarget" class="mc-replyto">
           回复 @{{ replyTarget.name }}
-          <button style="margin-left: auto; font-weight: 800" @click="replyTarget = null">×</button>
+          <button class="rt-x" type="button" aria-label="取消回复" @click="replyTarget = null">
+            <AppIcon name="close" :size="12" :stroke="2.2" />
+          </button>
         </div>
         <input
           id="cmt-input" v-model="input" class="mc-field"
-          :placeholder="replyTarget ? `回复 ${replyTarget.name}` : '说点什么…'"
-          maxlength="500" @keyup.enter="send"
+          :placeholder="replyTarget ? `回复 ${replyTarget.name}…` : '说点什么…'"
+          maxlength="500" enterkeyhint="send" @keyup.enter="send"
         >
       </div>
-      <button class="mc-send" :disabled="!input.trim() || sending" @click="send">发送</button>
+      <button class="mc-send" type="button" aria-label="发送评论" :disabled="!input.trim() || sending" @click="send">
+        <AppIcon name="send" :size="18" :stroke="1.9" />
+      </button>
     </div>
   </div>
 </template>
 
 <style scoped>
-.cbar { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
-.cbar .h { font-size: 14.5px; font-weight: 800; }
-.mc-cmt:first-of-type { padding-top: 6px; }
+.cbar {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 16px; margin-bottom: 8px;
+}
+.cbar-l { display: flex; align-items: center; gap: 6px; }
+.cbar-ic {
+  width: 24px; height: 24px; border-radius: 9px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--mint); color: #5d7c1f;
+}
+.cbar h2 { font-size: 14px; font-weight: 800; color: var(--ink); display: inline-flex; align-items: baseline; gap: 4px; }
+.cbar .cnt { font-size: 11px; font-weight: 700; color: var(--muted); }
+.cmt-card { padding: 2px 14px; }
+.cmt-empty { padding: 0; }
+.et { font-size: 13px; font-weight: 800; color: var(--ink); }
+.cmt-card .mc-cmt:first-child { border-top: none; }
+.mc-cmt-act.danger { color: var(--red); }
+.mc-reply .to { color: var(--muted); }
+.mc-reply .r-act { margin-left: 6px; vertical-align: -1px; }
+.more-btn { margin-top: 10px; }
+.ibar-main { flex: 1; min-width: 0; }
+.rt-x {
+  margin-left: auto; width: 18px; height: 18px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(23, 26, 20, 0.08); color: var(--ink-2);
+}
+.cmt-card .mc-av { cursor: pointer; }
 </style>

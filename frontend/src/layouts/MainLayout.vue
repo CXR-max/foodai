@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// 主布局：桌面=左侧菜单；手机=顶部汉堡抽屉 + 底部 tabBar
+import AppIcon from '@/components/AppIcon.vue'
+// 主布局：桌面=左侧菜单 + 顶栏；手机=无顶栏，底部悬浮 tabBar（页面自带标题）
 // 两种形态共用同一份菜单数据，桌面端行为与改造前完全一致
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Coin, Dish, DataLine, House, Medal, SwitchButton, User, Calendar, MagicStick, Trophy, Menu as MenuIcon } from '@element-plus/icons-vue'
+import { Coin, Dish, DataLine, House, Medal, SwitchButton, User, Calendar, MagicStick, Trophy } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { hasPendingCheckin, refreshTodayCheckin } from '@/stores/todayCheckin'
 import { isMobile } from '@/composables/useIsMobile'
@@ -24,19 +25,6 @@ const menus = [
   { path: '/achievements', title: '成就徽章', icon: Trophy },
   { path: '/leaderboard', title: '排行榜', icon: Medal },
 ]
-
-// 手机端菜单：五大模块（与底部 tabBar 一致）
-// 其余功能从「我的」快捷入口 / 「社区」小板块进入，不再平铺
-const mobileMenus = [
-  { path: '/m/plan', title: '计划', icon: MagicStick },
-  { path: '/m/schedule', title: '日程', icon: Calendar },
-  { path: '/m/sport', title: '运动', icon: DataLine },
-  { path: '/m/community', title: '社区', icon: Coin },
-  { path: '/m/me', title: '我的', icon: User },
-]
-
-// 手机端抽屉：放全部 5 个模块（桌面端仍走上面 9 项的侧边栏）
-const drawer = ref(false)
 
 // 红点：仅"健康打卡"菜单 + 今日还有未完成项时显示
 function showDot(path: string) {
@@ -59,11 +47,6 @@ onMounted(() => {
 
 watch(() => route.path, refreshDot)
 
-// 从手机宽度拉回桌面宽度时，把抽屉关掉，避免遮住内容
-watch(isMobile, (v) => {
-  if (!v) drawer.value = false
-})
-
 onBeforeUnmount(() => window.removeEventListener('focus', refreshDot))
 </script>
 
@@ -71,7 +54,7 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshDot))
   <el-container class="layout">
     <!-- 桌面：左侧固定菜单（手机上整块不渲染） -->
     <el-aside v-if="!isMobile" width="200px" class="aside">
-      <div class="logo">🥗 识膳智行</div>
+      <div class="logo"><AppIcon name="plate" :size="18" /> 识膳智行</div>
       <el-menu :default-active="route.path" router background-color="#1d2530" text-color="#a3adb8" active-text-color="#67c23a">
         <el-menu-item v-for="m in menus" :key="m.path" :index="m.path">
           <el-badge is-dot :hidden="!showDot(m.path)" class="menu-badge">
@@ -83,14 +66,12 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshDot))
     </el-aside>
 
     <el-container>
-      <el-header v-if="!isMobile || !route.meta.immersive" class="header" :class="{ 'header-mobile': isMobile }">
-        <!-- 手机：左上角汉堡，打开全量菜单抽屉 -->
-        <el-button v-if="isMobile" :icon="MenuIcon" text class="menu-btn" @click="drawer = true" />
+      <!-- 手机端不渲染 App 顶栏：底部 tabBar 已覆盖五大模块，退出登录在「我的」页 -->
+      <el-header v-if="!isMobile" class="header">
         <span class="title">{{ route.meta.title }}</span>
         <div class="right">
-          <!-- 手机顶栏空间有限：积分和昵称收起来，只保留退出 -->
-          <el-tag v-if="!isMobile" type="warning" effect="dark" round>💰 {{ auth.user?.points_total ?? 0 }} 积分</el-tag>
-          <span v-if="!isMobile" class="nickname">{{ auth.user?.nickname }}</span>
+          <el-tag type="warning" effect="dark" round>积分 {{ auth.user?.points_total ?? 0 }}</el-tag>
+          <span class="nickname">{{ auth.user?.nickname }}</span>
           <el-button :icon="SwitchButton" circle size="small" @click="auth.logout()" title="退出登录" />
         </div>
       </el-header>
@@ -98,26 +79,6 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshDot))
         <router-view />
       </el-main>
     </el-container>
-
-    <!-- 手机：抽屉（五大模块） -->
-    <el-drawer
-      v-if="isMobile"
-      v-model="drawer"
-      direction="ltr"
-      size="72%"
-      :with-header="false"
-      class="mobile-drawer"
-    >
-      <div class="drawer-logo">🥗 识膳智行</div>
-      <el-menu :default-active="route.path" router @select="drawer = false">
-        <el-menu-item v-for="m in mobileMenus" :key="m.path" :index="m.path">
-          <el-badge is-dot :hidden="!showDot(m.path)" class="menu-badge">
-            <el-icon><component :is="m.icon" /></el-icon>
-          </el-badge>
-          <span>{{ m.title }}</span>
-        </el-menu-item>
-      </el-menu>
-    </el-drawer>
 
     <!-- 手机：底部 tabBar（沉浸页如聊天/详情页自带返回，不显示） -->
     <MobileTabBar v-if="isMobile && !route.meta.immersive" />
@@ -142,26 +103,13 @@ onBeforeUnmount(() => window.removeEventListener('focus', refreshDot))
 .main { padding: 16px; }
 
 /* ---- 手机端 ---- */
-.header-mobile {
-  height: 52px;
-  padding: 0 8px;
-  gap: 4px;
-}
-.header-mobile .title {
-  flex: 1;
-  font-size: 15px;
-  text-align: left;
-  margin-left: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.menu-btn { font-size: 20px; padding: 6px; }
-
 .main-mobile {
   padding: 10px;
-  /* 给底部 tabBar 留出位置，否则页面最后一行内容会被盖住 */
-  padding-bottom: calc(70px + env(safe-area-inset-bottom, 0));
+  padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  /* 给底部悬浮 tabBar 留出位置，否则页面最后一行内容会被盖住 */
+  padding-bottom: calc(88px + env(safe-area-inset-bottom, 0));
+  /* 统一纸绿底色：子页面卡片浮在其上 */
+  background: #f0f7de;
 }
 
 /* 沉浸页：App 顶栏与 tabBar 都不渲染，页面自己控制上下留白 */

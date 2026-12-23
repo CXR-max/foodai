@@ -314,7 +314,8 @@ export const generatePlan = (data: {
 }) => post<Plan>('/plans/generate', data, { timeout: 120000 })
 
 export interface StreamHandlers {
-  onProgress?: (p: { day_index: number; chars: number }) => void
+  onStage?: (p: { stage: string; text: string }) => void
+  onProgress?: (p: { day_index: number; chars: number; done?: number; total?: number }) => void
   onDay: (day: PlanDay) => void
   onDone: (r: { plan_id: number; title: string; summary: string; daily_target_calories: number; points_awarded: number }) => void
   onError: (message: string) => void
@@ -353,28 +354,56 @@ export async function generatePlanStream(
   const reader = resp.body.getReader()
   const decoder = new TextDecoder()
   let buf = ''
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buf += decoder.decode(value, { stream: true })
-    let idx: number
-    while ((idx = buf.indexOf('\n\n')) >= 0) {
-      const raw = buf.slice(0, idx)
-      buf = buf.slice(idx + 2)
-      let ev = 'message'
-      let dataStr = ''
-      for (const line of raw.split('\n')) {
-        if (line.startsWith('event:')) ev = line.slice(6).trim()
-        else if (line.startsWith('data:')) dataStr += line.slice(5).trim()
+  // 流一旦「静默」超过 45s（断网/后端卡死）就主动结束并报错，避免按钮一直转圈
+  const STALL_MS = 45000
+  let settled = false
+  let stallTimer: ReturnType<typeof setTimeout> | undefined
+  const settle = (fn: () => void) => {
+    if (settled) return
+    settled = true
+    if (stallTimer) clearTimeout(stallTimer)
+    fn()
+  }
+  const arm = () => {
+    if (stallTimer) clearTimeout(stallTimer)
+    stallTimer = setTimeout(() => {
+      reader.cancel().catch(() => {})
+      settle(() => handlers.onError('生成超时，请检查网络后重试'))
+    }, STALL_MS)
+  }
+  arm()
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      arm()
+      buf += decoder.decode(value, { stream: true })
+      let idx: number
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const raw = buf.slice(0, idx)
+        buf = buf.slice(idx + 2)
+        let ev = 'message'
+        let dataStr = ''
+        for (const line of raw.split('\n')) {
+          if (line.startsWith('event:')) ev = line.slice(6).trim()
+          else if (line.startsWith('data:')) dataStr += line.slice(5).trim()
+        }
+        if (!dataStr) continue
+        let payload: any
+        try { payload = JSON.parse(dataStr) } catch { continue }
+        if (ev === 'stage') handlers.onStage?.(payload)
+        else if (ev === 'progress') handlers.onProgress?.(payload)
+        else if (ev === 'day') handlers.onDay(payload as PlanDay)
+        else if (ev === 'done') settle(() => handlers.onDone(payload))
+        else if (ev === 'error') settle(() => handlers.onError(payload.message || '生成失败'))
       }
-      if (!dataStr) continue
-      let payload: any
-      try { payload = JSON.parse(dataStr) } catch { continue }
-      if (ev === 'progress') handlers.onProgress?.(payload)
-      else if (ev === 'day') handlers.onDay(payload as PlanDay)
-      else if (ev === 'done') handlers.onDone(payload)
-      else if (ev === 'error') handlers.onError(payload.message || '生成失败')
     }
+    // 流正常关闭却没收到 done/error：说明中途断了，必须给用户明确提示
+    if (!settled) settle(() => handlers.onError('生成中断，请稍后重试'))
+  } catch {
+    settle(() => handlers.onError('生成连接中断，请检查网络后重试'))
+  } finally {
+    if (stallTimer) clearTimeout(stallTimer)
   }
 }
 
@@ -505,4 +534,4 @@ export const importPlanToSchedule = (
     message: string
     shift?: { shift_days: number; from_date: string | null; to_date: string | null }
     activated?: { archived_count: number; archived_titles: string[] }
-  }>(`/plans/${id}/import`, data)
+  }>(`/plans/${id}/import`, data, { timeout: 180000 })

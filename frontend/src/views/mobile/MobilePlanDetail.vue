@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 移动端「计划详情」：按天查看四餐 / 运动处方 / 睡眠方案 / 当日目标；
 // 可改菜（按营养库重算热量与三大营养素）、改运动、改睡眠饮水；
 // 可导入单天或整周日程（导入即生效），可沿用这一份排下一周。
@@ -43,7 +44,7 @@ const expired = computed(() => {
 })
 
 const MEAL_LABELS: Record<string, string> = {
-  breakfast: '🌅 早餐', lunch: '☀️ 午餐', dinner: '🌙 晚餐', snack: '🍎 加餐',
+  breakfast: '早餐', lunch: '午餐', dinner: '晚餐', snack: '加餐',
 }
 const MEAL_ORDER = ['breakfast', 'lunch', 'dinner', 'snack']
 const EX_TYPES = ['跑步', '快走', '散步', '骑行', '游泳', '跳绳', '力量训练', '球类', '瑜伽', '拉伸']
@@ -420,7 +421,7 @@ onMounted(async () => {
 <template>
   <div class="detail">
     <div class="topbar">
-      <el-button text @click="emit('close')">‹ 返回</el-button>
+      <el-button text @click="emit('close')"><AppIcon name="back" :size="16" :stroke="2" /> 返回</el-button>
       <span class="topbar-title">计划详情</span>
       <span class="topbar-version">v{{ plan?.plan_version || 1 }}</span>
     </div>
@@ -450,7 +451,7 @@ onMounted(async () => {
 
       <!-- 档案变了：判定区间已按最新体重/诉求重算，但餐食仍是旧目标排的 -->
       <div v-if="plan.targets_drift" class="drift-bar">
-        <div class="drift-text">📐 {{ plan.targets_drift.message }}</div>
+        <div class="drift-text"> {{ plan.targets_drift.message }}</div>
         <button class="drift-btn" @click="router.push('/m/plan')">去生成新方案</button>
       </div>
 
@@ -635,7 +636,7 @@ onMounted(async () => {
             </div>
 
             <div v-if="exercisesOf(day).length" class="ex-block">
-              <div class="ex-head">🏃 运动处方</div>
+              <div class="ex-head"><AppIcon name="run" :size="18" /> 运动处方</div>
               <div v-for="(ex, ei) in exercisesOf(day)" :key="ei" class="ex-row">
                 <b>{{ ex.type }}</b>
                 <span>{{ ex.duration_min }} 分钟 · {{ ex.calories_burned }} kcal · {{ INTENSITY[ex.intensity || 'moderate'] }}</span>
@@ -644,7 +645,7 @@ onMounted(async () => {
             </div>
 
             <div v-if="day.sleep" class="mini-block">
-              <div class="mini-head">😴 睡眠方案</div>
+              <div class="mini-head"><AppIcon name="moon" :size="18" /> 睡眠方案</div>
               <div class="mini-row">
                 {{ day.sleep.bedtime }} 入睡 · {{ day.sleep.wake_at }} 起床 · 目标 {{ day.sleep.target_h }} 小时
               </div>
@@ -652,7 +653,7 @@ onMounted(async () => {
             </div>
 
             <div v-if="day.water_ml" class="mini-block">
-              <div class="mini-head">💧 饮水目标</div>
+              <div class="mini-head"><AppIcon name="droplet" :size="18" /> 饮水目标</div>
               <div class="mini-row">{{ day.water_ml }} ml，分 6~8 次喝完</div>
             </div>
 

@@ -86,11 +86,12 @@ export function fmtWhen(iso: string | null | undefined): string {
 
 /** 运动类型 → 图标 */
 export const SPORT_ICON: Record<string, string> = {
-  跑步: '🏃', 快走: '🚶', 骑行: '🚴', 跑步机: '🏃', 跳绳: '🤸',
-  瑜伽: '🧘', 拉伸: '🤸', 八段锦: '🧘', 呼吸: '🌬️',
-  慢跑: '🏃', 游泳: '🏊', 力量训练: '🏋️', 球类: '🏀', 其他: '🤸',
+  跑步: 'run', 快走: 'walk', 骑行: 'bike', 跑步机: 'run', 跳绳: 'bolt',
+  瑜伽: 'yoga', 拉伸: 'yoga', 八段锦: 'yoga', 呼吸: 'leaf',
+  慢跑: 'run', 游泳: 'swim', 力量训练: 'dumbbell', 球类: 'target', 其他: 'run',
 }
-export const sportIcon = (t: string) => SPORT_ICON[t] || '🏃'
+/** 运动类型 → 图标名（交给 <AppIcon :name="sportIcon(type)" /> 渲染） */
+export const sportIcon = (t: string) => SPORT_ICON[t] || 'run'
 
 /** 骑行看均速，跑步/快走看配速 */
 export const isRide = (sport: string) => sport.includes('骑')

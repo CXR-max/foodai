@@ -52,7 +52,9 @@ def day_summary(
     # 先出预告（不写库）再落地，预告里展示的就是这轮真正改了什么。
     next_plan = {"changed": False, "actions": [], "notes": [], "headline": "", "applied": False}
     adapt_result = {"applied": [], "state": {}}
-    if plan_day is not None:
+    # 动态调整只针对「今天」：浏览过去/未来日期时只读，不触发调整、不写偏离，
+    # 否则看一眼前天的日历就可能把目标改回过去、看明天又提前改掉方案。
+    if plan_day is not None and day == date.today():
         try:
             next_plan = adapt.preview(db, user.id, day, today_intake=intake)
         except Exception:  # noqa: BLE001 —— 预告失败不影响主流程
@@ -71,6 +73,9 @@ def day_summary(
         # 落地后目标已经变了，后面所有区间判定一律用新目标
         if plan_day is not None and plan_day.targets:
             targets = dict(plan_day.targets)
+    elif day != date.today():
+        # 非今天：仍用当日目标（含已落库的调整），但不跑 adapt
+        targets = dict(targets or {})
 
     # 摄入口径：实际记录优先；已打卡但没记的餐次按方案菜品折算（见 services/diet_intake.py）
     tasks = (db.query(CheckIn)

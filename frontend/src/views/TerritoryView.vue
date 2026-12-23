@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 领地地图：后台 25m 网格，前端抽轮廓 + 渐变/发光，画成一块块「地盘」，不画格线。
 // 真实轨迹只做「本次跑步」的高亮线；产权边界来自格子合并后的轮廓。
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -679,7 +680,7 @@ onBeforeUnmount(() => {
           领地
           <small v-if="me">{{ me.enabled ? 'LIVE' : '未开启' }}</small>
         </div>
-        <button class="icon-btn" @click="openFriends" title="好友">👥</button>
+        <button class="icon-btn" @click="openFriends" title="好友"><AppIcon name="users" :size="18" /></button>
         <button class="toggle" :class="{ on: me?.enabled }" @click="toggle">
           {{ me?.enabled ? '关闭' : '开启' }}
         </button>
@@ -690,7 +691,7 @@ onBeforeUnmount(() => {
         <button :class="{ on: !onlyOwner && scope === 'friends' }" @click="setScope('friends')">好友</button>
         <button :class="{ on: !onlyOwner && scope === 'me' }" @click="setScope('me')">我的</button>
         <button v-if="onlyOwner" class="only" @click="clearScope">
-          只看 {{ onlyOwnerName }} ✕
+          只看 {{ onlyOwnerName }} 
         </button>
       </div>
 
@@ -756,7 +757,7 @@ onBeforeUnmount(() => {
         <div class="sheet-handle" />
         <div class="sheet-head">
           <b>图例</b>
-          <span class="close" @click="legendOpen = false">✕</span>
+          <span class="close" @click="legendOpen = false"></span>
         </div>
 
         <div class="lg-row">
@@ -814,7 +815,7 @@ onBeforeUnmount(() => {
         <div class="sheet-handle" />
         <div class="sheet-head">
           <b>这块地空着</b>
-          <span class="close" @click="neutralHit = null">✕</span>
+          <span class="close" @click="neutralHit = null"></span>
         </div>
         <p class="neutral-tip">
           曾经有人占过，久没人跑就退回了无主。跑一个闭环，圈住的面积就归你。
@@ -832,7 +833,7 @@ onBeforeUnmount(() => {
         <div class="sheet-handle" />
         <div class="sheet-head">
           <b>好友 · {{ friends.length }}</b>
-          <span class="close" @click="friendsOpen = false">✕</span>
+          <span class="close" @click="friendsOpen = false"></span>
         </div>
         <div v-if="friendsLoading" class="muted">加载中…</div>
         <div v-else-if="!friends.length" class="muted">还没有好友，从下面「附近的人」加一个。</div>

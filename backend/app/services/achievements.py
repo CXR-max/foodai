@@ -18,17 +18,27 @@ from app.models.user import User
 
 
 def calc_streak(db: Session, user_id: int) -> int:
-    """连续打卡天数：从今天（或昨天）往前数连续有 done 打卡的天数"""
-    dates = [row[0] for row in db.query(CheckIn.check_date).filter(
-        CheckIn.user_id == user_id, CheckIn.status == "done").distinct().all()]
-    if not dates:
+    """连续打卡天数：从今天（或昨天）往前数，连续「当天任务全部完成」的天数。
+
+    与日程页、我的页、成就共用这一套口径：一天里只要还有待办就不算完成，
+    避免「随便打一条就算连续」把数字吹高、各页面对不上。
+    今天还没打完不断签，从昨天往前数。
+    """
+    rows = (db.query(CheckIn.check_date, CheckIn.status)
+            .filter(CheckIn.user_id == user_id).all())
+    counts: dict[date, list[int]] = {}
+    for d, st in rows:
+        cell = counts.setdefault(d, [0, 0])
+        cell[0] += 1
+        if st == "done":
+            cell[1] += 1
+    full_days = {d for d, (total, done) in counts.items() if total and done == total}
+    if not full_days:
         return 0
-    done_days = set(dates)
     today = date.today()
-    start = today if today in done_days else today - timedelta(days=1)
+    d = today if today in full_days else today - timedelta(days=1)
     streak = 0
-    d = start
-    while d in done_days:
+    while d in full_days:
         streak += 1
         d -= timedelta(days=1)
     return streak

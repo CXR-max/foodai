@@ -68,6 +68,9 @@ def list_sleep(
 def save_sleep(data: SleepIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """记录一晚睡眠（手动填写；手环导入走同一接口，source=device）"""
     day = data.sleep_date or date.today()
+    # 睡眠与饮水只能记今天：过去日期补记会凭空多出一条已完成打卡，污染连续天数
+    if day != date.today():
+        raise HTTPException(status_code=400, detail="只能记录今天的睡眠；补记历史请用健康档案/手环导入")
     plan_day = day_context.active_plan_day(db, user.id, day)
     targets = _targets(db, user.id, day)
     min_h = float(targets.get("sleep_min_h") or 7.0)
@@ -106,7 +109,11 @@ def delete_sleep(log_id: int, user: User = Depends(get_current_user), db: Sessio
     log = db.get(SleepLog, log_id)
     if not log or log.user_id != user.id:
         raise HTTPException(status_code=404, detail="记录不存在")
+    day = log.sleep_date
     db.delete(log)
+    db.flush()
+    if day == date.today():
+        wellness.revert_record_checkin(db, user.id, day, "sleep", still_achieved=False)
     db.commit()
     return {"ok": True}
 
@@ -140,6 +147,8 @@ def get_water(
 def add_water(data: WaterIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """加一次饮水（常用 200 / 300 / 500 ml），累计到目标后自动完成饮水打卡"""
     day = data.log_date or date.today()
+    if day != date.today():
+        raise HTTPException(status_code=400, detail="只能记录今天的饮水")
     targets = _targets(db, user.id, day)
     target = int(targets.get("water_min_ml") or 2000)
     result = wellness.add_water(db, user, day, data.ml, target, source=data.source, targets=targets)
@@ -157,5 +166,12 @@ def delete_water(log_id: int, user: User = Depends(get_current_user), db: Sessio
     db.delete(log)
     db.flush()
     total = wellness.water_total(db, user.id, day)
+    if day == date.today():
+        targets = _targets(db, user.id, day)
+        target = int(targets.get("water_min_ml") or 2000)
+        achieved = bool(metric_bands.achieved(targets, "water", total)[0])
+        note = None if achieved else f"已喝 {total} / {target} ml"
+        wellness.revert_record_checkin(db, user.id, day, "water",
+                                       still_achieved=achieved, note=note)
     db.commit()
     return {"ok": True, "total_ml": total}

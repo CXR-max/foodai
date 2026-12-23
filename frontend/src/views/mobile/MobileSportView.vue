@@ -20,9 +20,9 @@ const router = useRouter()
 
 // ---------------- GPS 类型：进全屏跑步页 ----------------
 const GPS_TYPES = [
-  { name: '跑步', icon: '🏃', desc: '轨迹 · 配速' },
-  { name: '快走', icon: '🚶', desc: '轻量有氧' },
-  { name: '骑行', icon: '🚴', desc: '速度 · 里程' },
+  { name: '跑步', icon: 'run', desc: '轨迹 · 配速' },
+  { name: '快走', icon: 'walk', desc: '轻量有氧' },
+  { name: '骑行', icon: 'bike', desc: '速度 · 里程' },
 ]
 const sport = ref('跑步')
 
@@ -323,7 +323,7 @@ onMounted(loadAll)
           :class="{ on: sport === s.name }"
           @click="sport = s.name"
         >
-          <span class="ico">{{ s.icon }}</span>
+          <span class="ico"><AppIcon :name="s.icon" :size="22" /></span>
           <b>{{ s.name }}</b>
           <em>{{ s.desc }}</em>
         </button>
@@ -355,7 +355,7 @@ onMounted(loadAll)
           class="rec clickable"
           @click="openDetail(it)"
         >
-          <span class="rec-ico">{{ sportIcon(it.sport_type) }}</span>
+          <span class="rec-ico"><AppIcon :name="sportIcon(it.sport_type)" :size="20" /></span>
           <div class="rec-main">
             <div class="rec-title">
               {{ it.sport_type }}
@@ -378,7 +378,7 @@ onMounted(loadAll)
           class="rec clickable"
           @click="openDetail(it)"
         >
-          <span class="rec-ico">{{ sportIcon(it.sport_type) }}</span>
+          <span class="rec-ico"><AppIcon :name="sportIcon(it.sport_type)" :size="20" /></span>
           <div class="rec-main">
             <div class="rec-title">
               {{ it.sport_type }}
@@ -400,7 +400,7 @@ onMounted(loadAll)
       <div class="sheet">
         <div class="sheet-head">
           <b>补录一次运动</b>
-          <span @click="manualOpen = false">✕</span>
+          <span @click="manualOpen = false"></span>
         </div>
 
         <div class="field">
@@ -492,7 +492,7 @@ onMounted(loadAll)
   display: flex; flex-direction: column; gap: 12px;
   /* 吃掉 el-main 的 10px 内边距，左右用同色阴影补齐，不产生横向滚动 */
   margin: -10px 0 calc(-70px - env(safe-area-inset-bottom, 0px));
-  padding: 10px 0 calc(72px + env(safe-area-inset-bottom, 0px));
+  padding: 10px 0 calc(88px + env(safe-area-inset-bottom, 0px));
   min-height: calc(100vh - 52px);
   background: var(--paper);
   box-shadow: 0 0 0 10px var(--paper);

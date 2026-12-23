@@ -162,16 +162,32 @@ def test_sleep_logging_completes_task(client, auth):
     assert task["points_awarded"] >= 3
 
 
-def test_short_sleep_keeps_task_pending(client, auth):
+def test_sleep_only_today_and_short_sleep_reverts_pending(client, auth):
+    # 睡眠只能记今天：补记历史/预记明天都拒绝
     tomorrow = date.today() + timedelta(days=1)
     resp = client.post("/api/sleep", headers=auth, json={
         "sleep_date": str(tomorrow), "duration_min": 300, "quality_score": 3,
     })
+    assert resp.status_code == 400
+
+    # 今天原本已达标 → 改成短睡眠后，任务要退回待办，不能继续挂着「已完成」
+    resp = client.post("/api/sleep", headers=auth, json={
+        "sleep_date": str(date.today()), "duration_min": 300, "quality_score": 3,
+    })
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["checkin"]["achieved"] is False
-    assert "低于计划" in (client.get(f"/api/check-ins?date={tomorrow}", headers=auth)
-                        .json()["items"][-1]["note"] or "低于计划")
+    task = next(i for i in client.get(f"/api/check-ins?date={date.today()}", headers=auth)
+                .json()["items"] if i["task_key"] == "sleep")
+    assert task["status"] == "pending"
+    assert "低于" in (task["note"] or "低于")
+
+    # 改回达标睡眠，供后续汇总测试使用
+    resp = client.post("/api/sleep", headers=auth, json={
+        "sleep_date": str(date.today()), "duration_min": 480, "quality_score": 4,
+    })
+    assert resp.status_code == 200
+    assert resp.json()["checkin"]["achieved"] is True
 
 
 def test_water_accumulates_and_completes(client, auth):

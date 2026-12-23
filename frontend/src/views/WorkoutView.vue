@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 运动首页（手机端）：本周数据 + 开始运动 + 运动记录
 // 说明：只做手机端形态；桌面端菜单不加入口，不影响现有布局
 import { computed, onMounted, ref } from 'vue'
@@ -21,15 +22,15 @@ const sport = ref('跑步')
 
 // 只有这三种走 GPS 轨迹；跑步机/跳绳走手动补录
 const GPS_TYPES = [
-  { name: '跑步', icon: '🏃', desc: '记录轨迹与配速' },
-  { name: '快走', icon: '🚶', desc: '轻量有氧' },
-  { name: '骑行', icon: '🚴', desc: '记录速度与里程' },
+  { name: '跑步', icon: 'run', desc: '记录轨迹与配速' },
+  { name: '快走', icon: 'walk', desc: '轻量有氧' },
+  { name: '骑行', icon: 'bike', desc: '记录速度与里程' },
 ]
 const MANUAL_TYPES = [
-  { name: '跑步机', icon: '🏃', desc: '室内跑' },
-  { name: '跳绳', icon: '🤸', desc: '计数有氧' },
-  { name: '瑜伽', icon: '🧘', desc: '跟练/自练' },
-  { name: '拉伸', icon: '🤸', desc: '放松' },
+  { name: '跑步机', icon: 'run', desc: '室内跑' },
+  { name: '跳绳', icon: 'bolt', desc: '计数有氧' },
+  { name: '瑜伽', icon: 'yoga', desc: '跟练/自练' },
+  { name: '拉伸', icon: 'yoga', desc: '放松' },
 ]
 const NO_DISTANCE = ['跳绳', '瑜伽', '拉伸']
 
@@ -164,7 +165,7 @@ onMounted(refresh)
           :class="{ active: sport === t.name }"
           @click="sport = t.name"
         >
-          <span class="type-icon">{{ t.icon }}</span>
+          <span class="type-icon"><AppIcon :name="t.icon" :size="24" /></span>
           <span class="type-name">{{ t.name }}</span>
           <span class="type-desc">{{ t.desc }}</span>
         </button>
@@ -178,7 +179,7 @@ onMounted(refresh)
       <div class="manual-row">
         <span class="manual-label">没有轨迹？</span>
         <button v-for="t in MANUAL_TYPES" :key="t.name" class="manual-chip" @click="openManual(t.name)">
-          {{ t.icon }} {{ t.name }}补录
+          <AppIcon :name="t.icon" :size="14" /> {{ t.name }}补录
         </button>
       </div>
       <button class="demo-link" @click="goDemo">没有 GPS / 在室内？看演示轨迹 →</button>
@@ -192,7 +193,7 @@ onMounted(refresh)
       </div>
 
       <div v-if="!items.length && !loading" class="empty">
-        <div class="empty-icon">🏃</div>
+        <div class="empty-icon"><AppIcon name="run" :size="18" /></div>
         <p>还没有运动记录</p>
         <p class="empty-tip">选一个运动开始，跑完自动同步到打卡</p>
       </div>
@@ -203,7 +204,7 @@ onMounted(refresh)
         class="rec"
         @click="goDetail(w.id)"
       >
-        <div class="rec-icon">{{ sportIcon(w.sport_type) }}</div>
+        <div class="rec-icon"><AppIcon :name="sportIcon(w.sport_type)" :size="20" /></div>
         <div class="rec-body">
           <div class="rec-line1">
             <b>{{ w.sport_type }}</b>
@@ -241,7 +242,7 @@ onMounted(refresh)
     <el-drawer v-model="manualOpen" direction="btt" size="340px" :with-header="false">
       <div class="drawer">
         <div class="drawer-handle" />
-        <h3 class="drawer-title">{{ sportIcon(manualType) }} {{ manualType }}补录</h3>
+        <h3 class="drawer-title"><AppIcon :name="sportIcon(manualType)" :size="19" /> {{ manualType }}补录</h3>
         <p class="drawer-tip">没有轨迹的运动（室内/忘带手机）用这里记，消耗仍按你的个性化模型算</p>
 
         <div class="field">
@@ -460,4 +461,78 @@ onMounted(refresh)
 .field-input { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #909399; }
 .drawer-actions { display: flex; gap: 10px; margin-top: 16px; }
 .drawer-actions .el-button { flex: 1; }
+
+/* 手机端统一纸绿 / 青柠皮肤（桌面端不变） */
+@media (max-width: 768px) {
+  .hero {
+    background: linear-gradient(135deg, #2c3524 0%, #171a14 100%);
+    border-radius: 22px;
+    padding: 16px 16px 14px;
+    box-shadow: 0 12px 26px rgba(28, 36, 22, 0.18);
+  }
+  .hero-title { color: #f0f7de; opacity: 0.92; font-weight: 700; }
+  .hero-sub { color: rgba(240, 247, 222, 0.62); opacity: 1; }
+  .spark-bar { background: linear-gradient(180deg, #c2e07c, #8fae45); border-radius: 4px 4px 0 0; }
+  .spark-label { color: rgba(240, 247, 222, 0.6); opacity: 1; }
+
+  .start,
+  .records {
+    border-radius: 22px;
+    box-shadow: 0 10px 26px rgba(28, 36, 22, 0.07);
+  }
+  .type {
+    border: 1.5px solid var(--line);
+    background: var(--soft);
+    border-radius: 16px;
+  }
+  .type.active {
+    border-color: var(--teal-dk);
+    background: var(--mint);
+    box-shadow: 0 6px 14px rgba(122, 152, 40, 0.16);
+  }
+  .type-name { color: var(--ink); font-weight: 800; }
+  .type-desc { color: var(--muted); }
+  .go-btn {
+    background: var(--grad);
+    color: var(--ink);
+    border-radius: 18px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    box-shadow: 0 12px 26px rgba(122, 152, 40, 0.26);
+  }
+  .manual-label { color: var(--muted); }
+  .manual-chip {
+    border: 1px solid var(--line);
+    background: var(--soft);
+    border-radius: 999px;
+    color: var(--ink-2);
+    font-weight: 700;
+  }
+  .demo-link { color: var(--green-tx); }
+
+  .rec { border-bottom: 1px dashed var(--line); }
+  .rec-icon { background: var(--mint); color: #6f9226; border-radius: 14px; }
+  .rec-total, .rec-when { color: var(--muted); }
+  .rec-line2 { color: var(--muted); }
+  .rec-strong { color: var(--ink); }
+  .rec-pace { color: var(--amber); }
+  .rec-tag { color: var(--muted); border-color: var(--line); border-radius: 6px; }
+  .rec-right b { color: var(--ink); }
+  .rec-right span { color: var(--muted); }
+  .empty p { color: var(--ink-2); }
+  .empty-tip { color: var(--muted) !important; }
+  .load-more {
+    border: 1px solid var(--line);
+    background: var(--soft);
+    border-radius: 999px;
+    color: var(--ink-2);
+    font-weight: 700;
+  }
+  .drawer-handle { background: #d9e2c8; }
+  .drawer-title { color: var(--ink); font-weight: 800; }
+  .drawer-tip { color: var(--muted); }
+  .field { border-bottom: 1px dashed var(--line); }
+  .field label { color: var(--ink); }
+  .field-input { color: var(--muted); }
+}
 </style>

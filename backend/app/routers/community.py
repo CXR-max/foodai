@@ -143,6 +143,7 @@ def list_posts(
     cursor: int | None = Query(default=None, description="上一页最后一条的 id"),
     limit: int = Query(default=10, ge=1, le=30),
     author_uid: int | None = Query(default=None, description="只看某个人的帖子"),
+    keyword: str | None = Query(default=None, alias="q", max_length=50, description="按正文关键词搜帖子"),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -161,6 +162,9 @@ def list_posts(
         if tab == "friends":
             q = q.filter(Post.user_id.in_(fids | {user.id}))
 
+    key = (keyword or "").strip()
+    if key:
+        q = q.filter(Post.body.isnot(None), Post.body.contains(key, autoescape=True))
     if cursor:
         q = q.filter(Post.id < cursor)
     rows = q.order_by(Post.id.desc()).limit(limit + 1).all()
@@ -520,12 +524,12 @@ def user_profile(uid: int, user: User = Depends(get_current_user),
     target = db.query(User).filter(User.uid == uid).first()
     if not target:
         raise HTTPException(status_code=404, detail="用户不存在")
-    post_count = (db.query(func.count(Post.id))
-                  .filter(Post.user_id == target.id, Post.deleted_at.is_(None)).count())
-    received_likes = 0
-    rows = (db.query(func.sum(Post.like_count))
-            .filter(Post.user_id == target.id, Post.deleted_at.is_(None)).scalar())
-    received_likes = int(rows or 0)
+    # 陌生人主页只统计公开动态：仅好友可见的帖子不该被算进「动态 / 获赞」数字里
+    visible = [Post.user_id == target.id, Post.deleted_at.is_(None)]
+    if target.id != user.id and not svc.are_friends(db, user.id, target.id):
+        visible.append(Post.visibility == "public")
+    post_count = db.query(func.count(Post.id)).filter(*visible).scalar() or 0
+    received_likes = int(db.query(func.sum(Post.like_count)).filter(*visible).scalar() or 0)
     friends = len(svc.friend_ids(db, target.id))
     return {
         **svc.user_brief(target),
@@ -536,6 +540,23 @@ def user_profile(uid: int, user: User = Depends(get_current_user),
         "friend_count": friends,
         "is_me": target.id == user.id,
     }
+
+
+@router.post("/me/avatar")
+async def upload_avatar(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """更换头像：jpg/png/webp，居中裁成 256px 正方形后保存并回写用户资料。"""
+    if (file.content_type or "").lower() not in svc.IMAGE_TYPES:
+        raise HTTPException(status_code=400, detail="头像仅支持 jpg / png / webp 图片")
+    data = await svc.read_limited(file, svc.MAX_IMAGE_BYTES, "头像")
+    user.avatar_url = svc.save_avatar(data, file.content_type or "image/jpeg")
+    svc.ensure_uid(db, user)
+    db.commit()
+    db.refresh(user)
+    return svc.user_brief(user)
 
 
 @router.patch("/me")

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
+import { iconName } from '@/utils/icons'
 // 排行榜：实时积分排名（金银铜高亮 + 我的排名）
 // 桌面用表格，手机用卡片列表
 import { onMounted, onActivated, ref } from 'vue'
@@ -13,7 +15,7 @@ async function load() {
   [board.value, mine.value] = await Promise.all([pointsApi.getLeaderboard(20), pointsApi.getMyRank()])
 }
 
-const medal = (rank: number) => (rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '')
+const medal = (rank: number) => (rank === 1 ? 'trophy' : 'medal')
 const rowClass = ({ row }: { row: RankItem }) => (row.rank <= 3 ? 'top-row' : '')
 
 onMounted(load)
@@ -23,7 +25,7 @@ onActivated(load)   // 从其他页面切回来自动刷新 = 实时排名
 <template>
   <div class="page">
     <div class="page-card">
-      <h3 class="page-title">🏆 积分排行榜（实时）</h3>
+      <h3 class="page-title"><AppIcon name="trophy" :size="18" /> 积分排行榜（实时）</h3>
 
       <!-- 手机：卡片列表 -->
       <div v-if="isMobile" class="rank-cards">
@@ -32,19 +34,19 @@ onActivated(load)   // 从其他页面切回来自动刷新 = 实时排名
           class="rank-card" :class="{ 'rank-top': row.rank <= 3, 'rank-me': row.is_me }"
         >
           <span class="rank-no">
-            <template v-if="row.rank <= 3">{{ medal(row.rank) }}</template>
+            <template v-if="row.rank <= 3"><AppIcon :name="medal(row.rank)" :size="22" /></template>
             <b v-else>No.{{ row.rank }}</b>
           </span>
           <span class="rank-user">
             <span class="rank-name">{{ row.nickname }}</span>
             <span class="rank-tags">
               <el-tag v-if="row.equipped_title" size="small" type="warning" effect="plain">
-                {{ row.equipped_icon }} {{ row.equipped_title }}
+                <AppIcon :name="iconName(row.equipped_icon, 'medal')" :size="14" /> {{ row.equipped_title }}
               </el-tag>
               <el-tag v-if="row.is_me" size="small" type="success">我</el-tag>
             </span>
           </span>
-          <span class="rank-points">💰 {{ row.points_total }}</span>
+          <span class="rank-points"><AppIcon name="coin" :size="18" /> {{ row.points_total }}</span>
         </div>
         <el-empty v-if="!board.length" description="还没有排名数据" :image-size="70" />
       </div>
@@ -53,7 +55,7 @@ onActivated(load)   // 从其他页面切回来自动刷新 = 实时排名
       <el-table v-else :data="board" :row-class-name="rowClass" size="default">
         <el-table-column label="排名" width="90" align="center">
           <template #default="{ row }">
-            <span v-if="row.rank <= 3" style="font-size:22px">{{ medal(row.rank) }}</span>
+            <span v-if="row.rank <= 3"><AppIcon :name="medal(row.rank)" :size="22" /></span>
             <b v-else>No.{{ row.rank }}</b>
           </template>
         </el-table-column>
@@ -61,13 +63,13 @@ onActivated(load)   // 从其他页面切回来自动刷新 = 实时排名
           <template #default="{ row }">
             {{ row.nickname }}
             <el-tag v-if="row.equipped_title" size="small" type="warning" effect="plain" style="margin-left:6px">
-              {{ row.equipped_icon }} {{ row.equipped_title }}
+              <AppIcon :name="iconName(row.equipped_icon, 'medal')" :size="14" /> {{ row.equipped_title }}
             </el-tag>
             <el-tag v-if="row.is_me" size="small" type="success" style="margin-left:6px">我</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="总积分" width="160" align="right">
-          <template #default="{ row }"><b style="color:#e6a23c">💰 {{ row.points_total }}</b></template>
+          <template #default="{ row }"><b style="color:#e6a23c"><AppIcon name="coin" :size="18" /> {{ row.points_total }}</b></template>
         </el-table-column>
       </el-table>
     </div>
@@ -105,7 +107,38 @@ onActivated(load)   // 从其他页面切回来自动刷新 = 实时排名
 .rank-points { font-size: 13px; color: #e6a23c; font-weight: 600; white-space: nowrap; }
 
 @media (max-width: 768px) {
-  .my-rank-mobile { flex-direction: column; align-items: flex-start; gap: 8px; }
-  .my-rank-mobile .tip { margin-left: 0; }
+  .rank-cards { gap: 8px; }
+  .rank-card {
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: #f7faee;
+    padding: 11px 12px;
+  }
+  .rank-top { background: var(--mint); border-color: #cfe29b; }
+  .rank-me {
+    background: linear-gradient(135deg, #d8ed9f 0%, #c2e07c 100%);
+    border-color: transparent;
+    box-shadow: 0 10px 22px rgba(122, 152, 40, 0.22);
+  }
+  .rank-top .rank-no { color: var(--amber); }
+  .rank-no { font-size: 14px; color: var(--ink-2); }
+  .rank-name { font-size: 14px; font-weight: 700; color: var(--ink); }
+  .rank-points {
+    display: inline-flex; align-items: center; gap: 3px;
+    font-size: 13.5px; color: var(--amber); font-weight: 800;
+  }
+  .rank-me .rank-points { color: var(--ink); }
+
+  .my-rank {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: stretch;
+    margin-top: 10px;
+  }
+  .my-rank > div:not(.tip) {
+    background: var(--mint); border-radius: 14px; padding: 10px 12px;
+    font-size: 11.5px; color: var(--muted); display: flex; align-items: baseline; gap: 4px;
+  }
+  .my-rank b { font-size: 20px !important; color: var(--ink) !important; font-weight: 800; }
+  .my-rank-mobile { flex-direction: row; align-items: stretch; gap: 8px; }
+  .my-rank-mobile .tip { grid-column: 1 / -1; margin-left: 2px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 }
 </style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 聊天窗口：轮询拉新消息（不引 WebSocket，避免为了一个私聊再加一套连接管理）
 import '@/styles/community.css'
+import AppIcon from '@/components/AppIcon.vue'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as api from '@/api/community'
@@ -88,7 +89,7 @@ onBeforeUnmount(() => { if (poll) clearInterval(poll) })
 <template>
   <div class="mc-page immersive">
     <div class="mc-top">
-      <button class="mc-back" @click="router.back()">‹</button>
+      <button class="mc-back" aria-label="返回" @click="router.back()"><AppIcon name="back" :size="22" :stroke="2" /></button>
       <div class="mc-top-title" @click="peer && router.push(`/m/user/${peer.uid}`)">
         {{ peer?.nickname || '聊天' }}
         <span v-if="peer" class="uid">#{{ peer.uid }}</span>
@@ -121,7 +122,11 @@ onBeforeUnmount(() => { if (poll) clearInterval(poll) })
         </div>
       </div>
 
-      <div v-if="!list.length" class="mc-empty">打个招呼开始聊天吧</div>
+      <div v-if="!list.length" class="mc-empty">
+        <span class="big"><AppIcon name="message" :size="26" :stroke="1.8" /></span>
+        打个招呼开始聊天吧
+        <span class="s-hint">消息只有你们两个人能看到</span>
+      </div>
       <div ref="bottom" style="height: 1px" />
     </div>
 
@@ -130,12 +135,15 @@ onBeforeUnmount(() => { if (poll) clearInterval(poll) })
         v-model="input" class="mc-field" placeholder="发消息…" maxlength="1000"
         @keyup.enter="send"
       >
-      <button class="mc-send" :disabled="!input.trim() || sending" @click="send">发送</button>
+      <button class="mc-send" :disabled="!input.trim() || sending" aria-label="发送消息" @click="send">
+        <AppIcon name="send" :size="18" :stroke="1.9" />
+      </button>
     </div>
   </div>
 </template>
 
 <style scoped>
+.mc-top-title { cursor: pointer; }
 .uid { font-size: 11px; color: var(--muted); font-weight: 600; margin-left: 4px; }
 /* 顶栏 50px + 输入条，撑满一屏，少量消息时贴在底部 */
 .mc-chat { min-height: calc(100vh - 50px); }

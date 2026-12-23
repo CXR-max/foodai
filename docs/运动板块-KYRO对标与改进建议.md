@@ -310,34 +310,7 @@ KYRO 的圈地规则，商店说明和官网 FAQ 不完全一致，这是公开�
 
 ## 14. 领地跑功能演示视频（2026-11-25 三）
 
-**为什么不用 AI 生成视频**：AI 文生视频会虚构界面，和产品对不上，不能当产品演示用。演示必须是真实页面。
+演示视频已随文档归档：[领地跑-功能演示.mp4](领地跑-功能演示.mp4)。
 
-**做法**：浏览器内逐帧渲染 → ffmpeg 编码，全程不依赖手工录屏，可重复生成。
-
-1. `scripts/video_grab.cjs`：puppeteer 手机视口（390 宽 @3x）抓真实页面截图。
-   详情/结算是全屏固定容器，`fullPage` 无效，改用更高视口（1180/1000）让内容一次展开。
-2. `.tmp_video/video.html`：1920x1080 演示版式。左手机 + 右讲解，7 个镜头（封面 / 地图 / 图例 / 详情 / 下战书 / 结算 / 收尾）。
-   所有动效由 `window.seek(t)` 手算，不依赖 CSS 动画时序——这样逐帧截图与实时播放完全一致，不会掉帧。
-3. `frontend/_render2.cjs`：3 个页面并行 + CDP `Page.captureScreenshot`，980 帧约 47 秒（`page.screenshot` 1.3s/帧，慢 27 倍）。
-4. ffmpeg-static（npm 走 npmmirror + `--strict-ssl=false` 才装得上）编码 H.264。
-
-**踩到的坑**
-- 下战书镜头原本用放大裁切，把左右内容切掉了；改成聚光灯（`box-shadow: 0 0 0 9999px` 挖孔）只圈住「战书中」那一条。
-- 页脚数字页码与章节号是两套编号（04/07 vs 03 详情），改成进度点。
-- 详情页滚动开始过早导致导航栏被滚出视野，改为前 2.6 秒静止、后段再滚。
-- 收尾镜头没有配图，手机露成一块白板，改成继续显示地图并轻微淡化。
-
-**重新生成视频的完整步骤**（改了 UI 之后照着跑一遍即可）
-
-```bash
-cd backend && TOKEN=$(../backend/.venv/Scripts/python.exe -c "from app.core.security import create_token; print(create_token(6))")
-cd ../scripts
-node video_grab.cjs "$TOKEN"      # 1. 抓真实页面截图 -> .tmp_video/shots
-python video_trim.py              # 2. 裁掉长页底部空白 -> *_tall.png
-node video_render.cjs             # 3. 逐帧渲染 -> .tmp_video/frames（约 1~10 分钟）
-cd .. && frontend/node_modules/ffmpeg-static/ffmpeg.exe -y -framerate 25 \
-  -i .tmp_video/frames/%05d.jpg -c:v libx264 -pix_fmt yuv420p -crf 19 \
-  -movflags +faststart docs/领地跑-功能演示.mp4   # 4. 编码
-```
-
-版式与文案都在 `scripts/video_layout.html`（改 `SCENES` 数组即可增删镜头）。
+- 视频全部使用**真实页面**逐帧渲染后编码，不用 AI 生成画面，避免虚构界面与产品对不上。
+- 录制脚本为一次性产物，已从仓库清理（减少无关依赖）；后续如需重录，直接按新的页面布局重新录制即可。

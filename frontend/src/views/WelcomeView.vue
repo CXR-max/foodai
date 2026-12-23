@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 启动页：登录前的动态开场，停留在此页，点击「进入」后再前往登录
 import { Camera, CircleCheck, MagicStick } from '@element-plus/icons-vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
@@ -41,18 +42,18 @@ onBeforeUnmount(() => {
     <div class="orb orb-b" aria-hidden="true"></div>
     <div class="orb orb-c" aria-hidden="true"></div>
 
-    <span class="float-food f1" aria-hidden="true">🥦</span>
-    <span class="float-food f2" aria-hidden="true">🍎</span>
-    <span class="float-food f3" aria-hidden="true">🥑</span>
-    <span class="float-food f4" aria-hidden="true">🐟</span>
-    <span class="float-food f5" aria-hidden="true">🍅</span>
-    <span class="float-food f6" aria-hidden="true">🌿</span>
+    <span class="float-food f1" aria-hidden="true"><AppIcon name="leaf" :size="18" /></span>
+    <span class="float-food f2" aria-hidden="true"><AppIcon name="apple" :size="18" /></span>
+    <span class="float-food f3" aria-hidden="true"><AppIcon name="leaf" :size="18" /></span>
+    <span class="float-food f4" aria-hidden="true"><AppIcon name="plate" :size="18" /></span>
+    <span class="float-food f5" aria-hidden="true"><AppIcon name="apple" :size="18" /></span>
+    <span class="float-food f6" aria-hidden="true"><AppIcon name="leaf" :size="18" /></span>
 
     <main class="hero">
       <div class="logo-wrap">
         <span class="ring ring-1" aria-hidden="true"></span>
         <span class="ring ring-2" aria-hidden="true"></span>
-        <div class="logo" aria-hidden="true">🥗</div>
+        <div class="logo" aria-hidden="true"><AppIcon name="plate" :size="18" /></div>
       </div>
 
       <p class="eyebrow">EAT WELL · LIVE WELL</p>

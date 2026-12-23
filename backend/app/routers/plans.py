@@ -7,6 +7,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
@@ -296,6 +297,38 @@ def plan_day_dict(d: PlanDay) -> dict:
     }
 
 
+def _plan_phase(p: DietPlan, db: Session | None) -> str:
+    """方案展示阶段：待开始 / 进行中 / 已结束 / 历史方案"""
+    today = date.today()
+    if p.status == "active" and p.start_date and p.start_date > today:
+        return "scheduled"
+    if p.status == "active" and db is not None:
+        last = (db.query(func.max(PlanDay.date))
+                .filter(PlanDay.plan_id == p.id).scalar())
+        if last and last < today:
+            return "expired"
+    return p.status
+
+
+def _auto_import_week(db: Session, user_id: int, plan_days: list[PlanDay]) -> dict | None:
+    """生成 / 沿用后自动把本周（今天起 7 天内）的任务写进日程。
+
+    以前生成完方案还要用户再点一次「导入日程」，否则日程/我的/运动全是 0，
+    看起来像没生成成功。这里只导入本周的日期，下周才开始的方案不会被提前铺开。
+    """
+    today = date.today()
+    week_end = today + timedelta(days=6)
+    targets = [d for d in plan_days
+               if d.date and today <= d.date <= week_end]
+    if not targets:
+        return None
+    try:
+        return schedule_import.import_plan_days(db, user_id, targets)
+    except Exception as exc:  # noqa: BLE001 —— 自动导入失败不影响方案本身落库
+        logger.warning("自动导入日程失败 user=%s：%s", user_id, exc)
+        return None
+
+
 def plan_dict(
     p: DietPlan,
     with_days: bool = False,
@@ -312,8 +345,7 @@ def plan_dict(
     result = {
         "id": p.id, "title": p.title, "status": p.status,
         # 派生态：active 但还没到开始日 → scheduled（提前排的下周方案，不该抢"进行中"的位置）
-        "phase": ("scheduled" if (p.status == "active" and p.start_date
-                                  and p.start_date > date.today()) else p.status),
+        "phase": _plan_phase(p, db),
         "start_date": str(p.start_date), "summary": p.summary,
         "daily_target_calories": p.daily_target_calories,
         "targets": targets or p.targets,
@@ -426,6 +458,7 @@ def normalize_generated_day(
     day_index: int,
     day,
     prior_days: list | None = None,
+    days: int = 7,
 ) -> dict:
     """统一整理模型/求解器产出的一天。
 
@@ -452,7 +485,7 @@ def normalize_generated_day(
 
         try:
             try:
-                fallback = planner.build_day(profile_ctx, day_index, 7, prior_days or [])
+                fallback = planner.build_day(profile_ctx, day_index, days, prior_days or [])
             except Exception as first_exc:  # noqa: BLE001
                 if not prior_days:
                     raise
@@ -461,7 +494,7 @@ def normalize_generated_day(
                 # 也别让整份 7 天方案卡在中途被拒收。
                 logger.warning("第 %d 天带跨天约束重排失败（%s），去掉跨天约束重试",
                                day_index, first_exc)
-                fallback = planner.build_day(profile_ctx, day_index, 7, [])
+                fallback = planner.build_day(profile_ctx, day_index, days, [])
             meals = normalize_meals([m.model_dump() for m in fallback.meals])
             meals = meal_recalc.recalc_meals(meals)["meals"]
             calibrated = True
@@ -597,20 +630,21 @@ def generate_plan(
     db.add(plan)
     db.flush()  # 拿到 plan.id
     built_days: list[dict] = []
+    plan_days: list[PlanDay] = []
     for day in plan_result.days:
         try:
             # prior_days 用「已定下来的天」，不是模型原始输出：
             # 求解器重排过的那天才是用户真正看到的，跨天不重复要跟它对
             d = normalize_generated_day(
                 profile_ctx, targets, day.day_index, day,
-                prior_days=built_days,
+                prior_days=built_days, days=data.days,
             )
         except PlannerError as exc:
             # 排不出「按方案吃完必落区间」的餐食：宁可生成失败，也不交付会超标的方案
             db.rollback()
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         built_days.append(d)
-        db.add(PlanDay(
+        pd = PlanDay(
             plan_id=plan.id,
             day_index=d["day_index"],
             date=start + timedelta(days=d["day_index"] - 1),
@@ -623,16 +657,22 @@ def generate_plan(
             estimated_calories=d["estimated_calories"],
             nutrition=d.get("nutrition"),
             day_flags=d.get("day_flags"),
-        ))
+        )
+        db.add(pd)
+        plan_days.append(pd)
     pts = points.award(db, user, "generate_plan", description=f"生成{data.days}天养生方案")
     unlock_all(db, user)   # 生成方案数成就
     # 新方案「到点才生效」：开始日在未来时不动正在执行的方案（见 plan_lifecycle）
     activated = plan_lifecycle.activate_plan(db, user.id, plan)
+    db.flush()
+    # 生成完自动把本周任务写进日程，用户不用再多点一次「导入」
+    auto_import = _auto_import_week(db, user.id, plan_days)
     db.commit()
     db.refresh(plan)
     result = plan_dict(plan, with_days=True, db=db)
     result["points_awarded"] = pts or 0
     result["activated"] = activated
+    result["auto_import"] = auto_import
     return result
 
 
@@ -649,14 +689,11 @@ def generate_plan_stream(
             and (profile.weight_kg or measured.get("weight_kg")) and profile.age):
         raise HTTPException(status_code=400, detail="请先完善健康档案（身高/体重/年龄），AI 才能为你定制方案")
 
-    profile_ctx = build_profile_ctx(profile, data, db)
+    base_ctx = build_profile_ctx(profile, data, db)
     combined_note = combine_note(data)
     provider = get_llm_provider()
     # 对话 → 当前有效约束（最新表态覆盖旧表态）→ 与勾选偏好合并
     history_text = get_history_text(user.id, data.chat_text)
-    intent = extract_plan_intent(provider, profile_ctx, data.note, history_text)
-    profile_ctx = merge_plan_intent(profile_ctx, intent)
-    targets = plan_targets.build_targets(profile_ctx)
     user_id = user.id
 
     def sse(event: str, payload: dict) -> str:
@@ -666,9 +703,14 @@ def generate_plan_stream(
         start = date.today()
         collected: list[dict] = []
         try:
+            # 先推阶段提示：意图理解（云模型 2~4s）也要让前端知道在干嘛
+            yield sse("stage", {"stage": "intent", "text": "正在理解你的偏好与对话…"})
+            intent = extract_plan_intent(provider, base_ctx, data.note, history_text)
+            profile_ctx = merge_plan_intent(base_ctx, intent)
+            targets = plan_targets.build_targets(profile_ctx)
             for i in range(1, data.days + 1):
                 # 开始第 i 天：先推 0 进度，前端立刻显示"第 i 天生成中"
-                yield sse("progress", {"day_index": i, "chars": 0})
+                yield sse("progress", {"day_index": i, "chars": 0, "done": i - 1, "total": data.days})
                 day = None
                 chars = last_sent = 0
                 for event in provider.generate_day_stream(
@@ -677,16 +719,20 @@ def generate_plan_stream(
                         chars += len(event["text"])
                         if chars - last_sent >= 60:      # 每 60 字推一次，避免刷屏
                             last_sent = chars
-                            yield sse("progress", {"day_index": i, "chars": chars})
+                            yield sse("progress", {"day_index": i, "chars": chars,
+                                                   "done": i - 1, "total": data.days})
                     elif event["type"] == "day":
                         day = event["day"]
                 if day is None:
                     raise RuntimeError("模型未返回当天方案")
-                d = normalize_generated_day(profile_ctx, targets, i, day, prior_days=collected)
+                d = normalize_generated_day(
+                    profile_ctx, targets, i, day, prior_days=collected, days=data.days,
+                )
                 d["id"] = -1
                 d["date"] = str(start + timedelta(days=i - 1))
                 collected.append(d)
                 yield sse("day", d)
+                yield sse("progress", {"day_index": i, "chars": 0, "done": i, "total": data.days})
         except Exception as e:  # noqa: BLE001
             yield sse("error", {"message": f"生成失败：{str(e)[:150]}"})
             return
@@ -718,8 +764,9 @@ def generate_plan_stream(
             )
             s.add(plan)
             s.flush()
+            plan_days: list[PlanDay] = []
             for d in collected:
-                s.add(PlanDay(
+                pd = PlanDay(
                     plan_id=plan.id, day_index=d["day_index"],
                     date=start + timedelta(days=d["day_index"] - 1),
                     meals=d["meals"], exercise=d["exercise"],
@@ -728,16 +775,21 @@ def generate_plan_stream(
                     estimated_calories=d["estimated_calories"],
                     nutrition=d.get("nutrition"),
                     day_flags=d.get("day_flags"),
-                ))
+                )
+                s.add(pd)
+                plan_days.append(pd)
             u = s.get(User, user_id)
             pts = points.award(s, u, "generate_plan", description=f"生成{data.days}天养生方案") if u else 0
             if u:
                 unlock_all(s, u)   # 生成方案数成就
             plan_lifecycle.activate_plan(s, user_id, plan)   # 新方案即进行中，旧方案归档
+            s.flush()
+            auto_import = _auto_import_week(s, user_id, plan_days)
             s.commit()
             yield sse("done", {
                 "plan_id": plan.id, "title": plan.title, "summary": plan.summary,
                 "daily_target_calories": plan.daily_target_calories, "points_awarded": pts or 0,
+                "auto_import": auto_import,
             })
         except Exception as e:  # noqa: BLE001
             s.rollback()
@@ -776,7 +828,7 @@ def list_plans(
     grouped: dict[int, list[PlanDay]] = {}
     for row in rows:
         grouped.setdefault(row.plan_id, []).append(row)
-    return [plan_dict(p, stats=plan_stats(grouped.get(p.id, []))) for p in plans]
+    return [plan_dict(p, db=db, stats=plan_stats(grouped.get(p.id, []))) for p in plans]
 
 
 @router.get("/chat/history")
@@ -880,6 +932,7 @@ def reuse_plan(
                 generated = planner.build_day(profile_ctx, day.day_index, len(days), prior)
                 payload = normalize_generated_day(
                     profile_ctx, targets, day.day_index, generated, prior_days=prior,
+                    days=len(days),
                 )
                 prior.append(generated)
                 reframed += 1
@@ -906,8 +959,9 @@ def reuse_plan(
     )
     db.add(plan)
     db.flush()
+    plan_days: list[PlanDay] = []
     for payload in rebuilt:
-        db.add(PlanDay(
+        pd = PlanDay(
             plan_id=plan.id,
             day_index=payload["day_index"],
             date=start + timedelta(days=payload["day_index"] - 1),
@@ -920,12 +974,17 @@ def reuse_plan(
             estimated_calories=payload["estimated_calories"],
             nutrition=payload.get("nutrition"),
             day_flags=payload.get("day_flags"),
-        ))
+        )
+        db.add(pd)
+        plan_days.append(pd)
     activated = plan_lifecycle.activate_plan(db, user.id, plan)
+    db.flush()
+    auto_import = _auto_import_week(db, user.id, plan_days)
     db.commit()
     db.refresh(plan)
     result = plan_dict(plan, with_days=True, db=db)
     result["activated"] = activated
+    result["auto_import"] = auto_import
     return result
 
 
@@ -961,6 +1020,7 @@ def _refresh_stale_days(db: Session, plan: DietPlan, days: list[PlanDay]) -> lis
             generated = planner.build_day(profile_ctx, day.day_index, total_days, prior)
             payload = normalize_generated_day(
                 profile_ctx, targets, day.day_index, generated, prior_days=prior,
+                days=total_days,
             )
         except Exception as exc:  # noqa: BLE001 —— 排不出来就保留原菜单，导入不能失败
             logger.warning("方案 %s 第 %s 天重排失败，保留原菜单：%s",
@@ -1007,7 +1067,18 @@ def import_plan_to_schedule(
     if not days:
         raise HTTPException(status_code=400, detail="该方案没有每日明细")
 
-    shifted = plan_lifecycle.shift_to_anchor(db, plan, data.anchor or date.today())
+    # 只有「从未打过卡」的过期方案才整份顺延；已执行过的（含进行中）保持原日期，
+    # 否则已打卡记录留在旧日期、方案天却挪走了，打卡和方案会对不上。
+    day_ids = [d.id for d in days]
+    has_done = bool(day_ids) and (db.query(CheckIn.id)
+                                  .filter(CheckIn.plan_day_id.in_(day_ids),
+                                          CheckIn.status == "done").first() is not None)
+    if has_done:
+        shifted = {"shift_days": 0, "from_date": str(min((d.date for d in days if d.date), default="")),
+                   "to_date": str(min((d.date for d in days if d.date), default="")),
+                   "skipped": "已有打卡记录，保留原日期"}
+    else:
+        shifted = plan_lifecycle.shift_to_anchor(db, plan, data.anchor or date.today())
     db.flush()
     refreshed: list[int] = []
     if shifted["shift_days"]:

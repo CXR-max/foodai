@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 分享海报：Canvas 合成打卡天数、摄入/消耗等数据，一键下载 PNG
 import { nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -59,7 +60,7 @@ function draw(ov: Overview, trends: { points: { date: string; calories: number }
   // 标题
   ctx.fillStyle = '#fff'
   ctx.font = 'bold 34px "Microsoft YaHei", sans-serif'
-  ctx.fillText('🥗 识膳智行', pad, 78)
+  ctx.fillText('识膳智行', pad, 78)
   ctx.font = '16px "Microsoft YaHei", sans-serif'
   ctx.fillStyle = 'rgba(255,255,255,0.85)'
   ctx.fillText('AI 健康膳食养生 · 我的一周成绩单', pad, 108)
@@ -74,10 +75,10 @@ function draw(ov: Overview, trends: { points: { date: string; calories: number }
 
   // 核心指标
   const stats: [string, string, string][] = [
-    [`📅`, `${ov.streak_days}`, '连续打卡天数'],
-    [`🔥`, `${ov.today_calories}`, '今日摄入 kcal'],
-    [`🏃`, `${ov.today_burn}`, '今日消耗 kcal'],
-    [`💰`, `${ov.points_total}`, '累计积分'],
+    [``, `${ov.streak_days}`, '连续打卡天数'],
+    [``, `${ov.today_calories}`, '今日摄入 kcal'],
+    [``, `${ov.today_burn}`, '今日消耗 kcal'],
+    [``, `${ov.points_total}`, '累计积分'],
   ]
   stats.forEach((s, i) => {
     const x = pad + (i % 2) * ((W - pad * 2) / 2 + 8)
@@ -87,7 +88,7 @@ function draw(ov: Overview, trends: { points: { date: string; calories: number }
     ctx.fill()
     ctx.fillStyle = '#fff'
     ctx.font = '22px "Microsoft YaHei", sans-serif'
-    ctx.fillText(s[0] + ' ' + s[2], x + 20, y + 38)
+    ctx.fillText(s[2], x + 20, y + 38)
     ctx.font = 'bold 40px "Microsoft YaHei", sans-serif'
     ctx.fillText(s[1], x + 20, y + 92)
   })
@@ -118,7 +119,7 @@ function draw(ov: Overview, trends: { points: { date: string; calories: number }
   // 底部 slogan + 日期
   ctx.fillStyle = '#fff'
   ctx.font = 'bold 20px "Microsoft YaHei", sans-serif'
-  ctx.fillText('吃动平衡，健康一生 🌱', pad, 800)
+  ctx.fillText('吃动平衡，健康一生', pad, 800)
   ctx.font = '14px "Microsoft YaHei", sans-serif'
   ctx.fillStyle = 'rgba(255,255,255,0.75)'
   ctx.fillText(`生成于 ${new Date().toLocaleDateString('zh-CN')} · 识膳智行 AI 健康管理平台`, pad, 828)
@@ -145,13 +146,13 @@ function download() {
 </script>
 
 <template>
-  <el-dialog :model-value="visible" title="🖼 分享海报" :width="isMobile ? '100%' : '460px'" :fullscreen="isMobile" @update:model-value="(v: boolean) => emit('update:visible', v)">
+  <el-dialog :model-value="visible" title="分享海报" :width="isMobile ? '100%' : '460px'" :fullscreen="isMobile" @update:model-value="(v: boolean) => emit('update:visible', v)">
     <div v-loading="loading" style="min-height:420px;display:flex;justify-content:center">
       <canvas v-show="canvasReady" ref="canvasEl" :style="{ width: isMobile ? 'min(88vw, 330px)' : '330px', height: isMobile ? 'auto' : '454px', borderRadius: '10px', boxShadow: '0 4px 16px rgba(0,0,0,.15)' }" />
     </div>
     <template #footer>
       <el-button @click="emit('update:visible', false)">关闭</el-button>
-      <el-button type="success" :disabled="!canvasReady" @click="download">⬇️ 下载 PNG</el-button>
+      <el-button type="success" :disabled="!canvasReady" @click="download"><AppIcon name="download" :size="18" /> 下载 PNG</el-button>
     </template>
   </el-dialog>
 </template>

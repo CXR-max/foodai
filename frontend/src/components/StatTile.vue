@@ -1,5 +1,7 @@
 <script setup lang="ts">
 // 仪表盘统计卡片
+import AppIcon from '@/components/AppIcon.vue'
+
 defineProps<{
   title: string
   value: string | number
@@ -12,7 +14,7 @@ defineProps<{
 <template>
   <el-card shadow="hover" class="tile">
     <div class="row">
-      <div class="icon" :style="{ background: (color || '#67c23a') + '22', color: color || '#67c23a' }">{{ icon }}</div>
+      <div class="icon" :style="{ background: (color || '#67c23a') + '22', color: color || '#67c23a' }"><AppIcon :name="icon" :size="24" /></div>
       <div>
         <div class="value">{{ value }}</div>
         <div class="title">{{ title }} <span v-if="sub" class="sub">{{ sub }}</span></div>

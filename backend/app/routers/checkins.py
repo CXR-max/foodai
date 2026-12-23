@@ -533,6 +533,15 @@ def delete_checkin(checkin_id: int, user: User = Depends(get_current_user), db: 
     c = db.get(CheckIn, checkin_id)
     if not c or c.user_id != user.id:
         raise HTTPException(status_code=404, detail="记录不存在")
+    # 运动打卡与运动记录是同一本账：删打卡同时删掉它对应的 workouts，
+    # 否则运动页/我的仍计入这次消耗，两边数据对不上
+    removed_workouts = 0
+    if c.check_type == "exercise" or (c.task_key or "") in ("workout", "exercise"):
+        rows = db.query(Workout).filter(Workout.user_id == user.id,
+                                        Workout.checkin_id == c.id).all()
+        for w in rows:
+            db.delete(w)
+            removed_workouts += 1
     db.delete(c)
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "removed_workouts": removed_workouts}

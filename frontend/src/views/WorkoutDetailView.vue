@@ -155,7 +155,7 @@ onMounted(load)
         height="230px"
       />
       <div v-else class="no-track">
-        <span>{{ sportIcon(w.sport_type) }}</span>
+        <span><AppIcon :name="sportIcon(w.sport_type)" :size="30" /></span>
         <p>本次运动没有轨迹（{{ w.source === 'manual' ? '手动补录' : w.source === 'band' ? '手环导入' : '未采集到定位' }}）</p>
       </div>
 
@@ -199,7 +199,7 @@ onMounted(load)
 
       <!-- 名称 + 时间 -->
       <div class="meta">
-        <span class="meta-sport">{{ sportIcon(w.sport_type) }} {{ w.sport_type }}</span>
+        <span class="meta-sport"><AppIcon :name="sportIcon(w.sport_type)" :size="15" /> {{ w.sport_type }}</span>
         <span class="meta-when">{{ fmtWhen(w.start_at) }}</span>
       </div>
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 身体推演模拟器（what-if）：把项目已有的 BMR / TDEE / 7700 kcal·kg⁻¹ 模型
 // 从「后台算完给个数字」变成「前台可交互的前瞻推演」。
 // 纯前端：档案、BMR、TDEE、每日目标全部复用 GET /profile 的现成结果，
@@ -255,7 +256,7 @@ onMounted(async () => {
           <div class="kv"><b>{{ weeklyKg > 0 ? '+' : '' }}{{ weeklyKg.toFixed(2) }}</b><span>kg / 周</span></div>
           <div class="kv"><b :class="{ good: endWeight < baseEndWeight }">{{ deltaText }}</b><span>相比保持现状</span></div>
         </div>
-        <p v-if="reachText" class="reach">🎯 {{ reachText }}</p>
+        <p v-if="reachText" class="reach"><AppIcon name="target" :size="18" /> {{ reachText }}</p>
         <p class="formula">
           净缺口 {{ Math.round(netDeficit) }} kcal/天 × 7 ÷ 7700 = {{ weeklyKg.toFixed(2) }} kg/周
           → {{ totalWeeks.toFixed(0) }} 周约 {{ (weeklyKg * totalWeeks).toFixed(1) }} kg
@@ -285,9 +286,9 @@ onMounted(async () => {
   --shadow: 0 10px 28px rgba(28, 36, 22, 0.07);
 
   display: flex; flex-direction: column; gap: 12px;
-  margin: -10px 0 calc(-70px - env(safe-area-inset-bottom, 0px));
-  padding: 10px 0 calc(72px + env(safe-area-inset-bottom, 0px));
-  min-height: calc(100vh - 52px);
+  margin: -10px 0 calc(-88px - env(safe-area-inset-bottom, 0px));
+  padding: 10px 0 calc(90px + env(safe-area-inset-bottom, 0px));
+  min-height: 100vh;
   background: var(--paper);
   box-shadow: 0 0 0 10px var(--paper);
   color: var(--ink);

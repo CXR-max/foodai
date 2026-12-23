@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 养生方案页：偏好面板 + 纯文字对话 → 合并生成 → 调整(重生成/可视化编辑) → 导入日程
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import * as planApi from '@/api/plan'
 import type { Plan, PlanDay, PlanMeal } from '@/api/plan'
@@ -10,12 +11,13 @@ import { isMobile } from '@/composables/useIsMobile'
 // generationOnly：移动端「计划 → 生成」tab 只借用生成向导，
 // 历史列表和方案详情由移动端自己的页面（可沿用/导入日程）承担，避免两套重复。
 const props = defineProps<{ generationOnly?: boolean }>()
+const emit = defineEmits<{ (e: 'generated', planId: number): void }>()
 
 const plans = ref<Plan[]>([])
 const current = ref<Plan | null>(null)          // 当前展示的方案（含 days）
 const activeDay = ref('1')                      // 当前 tab（第几天）
 const generating = ref(false)
-const MEAL_LABELS: Record<string, string> = { breakfast: '🌅 早餐', lunch: '☀️ 午餐', dinner: '🌙 晚餐', snack: '🍎 加餐' }
+const MEAL_LABELS: Record<string, string> = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐', snack: '加餐' }
 const importedDays = ref<Set<number>>(new Set()) // 已导入日程的 plan_day id
 
 // ---- 定制向导①：偏好面板（引导回忆，可当场改，可跳过）----
@@ -198,11 +200,34 @@ async function refreshImported() {
 
 // 生成：偏好面板 + 聊天文本 + 备注 一起提交；逐天流式显示
 const genDays = ref(7)
-const genStatus = ref('')                      // 生成进度提示（第几天、已生成多少字）
+const genStatus = ref('')                      // 生成进度提示（第几天、已完成多少天）
+const genDone = ref(0)                         // 已完成天数
+const genCurrent = ref(0)                      // 正在生成第几天
+const genTotal = ref(7)                        // 本次目标天数
+const progressEl = ref<HTMLElement | null>(null)
+
+// 手机上生成按钮在页面底部，进度条出现在按钮下面，自动滚到视野中间避免被 tabBar 挡住
+watch(generating, async (v) => {
+  if (!v) return
+  await nextTick()
+  progressEl.value?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+})
+
+// 进度百分比：已完成天数 + 当前天占位 45%，保证单调递增且最终 100%
+const genPct = computed(() => {
+  if (!generating.value) return 0
+  const total = genTotal.value || genDays.value || 1
+  if (genDone.value >= total) return 100
+  const current = genCurrent.value > genDone.value && genCurrent.value <= total ? 0.45 : 0
+  return Math.min(99, Math.max(4, Math.round(((genDone.value + current) / total) * 100)))
+})
 
 async function generate() {
   generating.value = true
-  genStatus.value = 'AI 正在综合你的偏好、对话与健康档案…'
+  genDone.value = 0
+  genCurrent.value = 0
+  genTotal.value = genDays.value
+  genStatus.value = `正在准备生成 ${genDays.value} 天方案…`
   const days: PlanDay[] = []
   const temp: Plan = {
     id: 0, title: '生成中…', status: 'active',
@@ -224,9 +249,17 @@ async function generate() {
         chat_text: chatText.value,
       },
       {
+        onStage: (p) => {
+          genStatus.value = p.text || '正在准备…'
+        },
         onProgress: (p) => {
-          const done = days.length
-          genStatus.value = `正在生成第 ${p.day_index} 天…（已完成 ${done}/${genDays.value} 天）`
+          genCurrent.value = p.day_index
+          if (typeof p.done === 'number') genDone.value = p.done
+          if (typeof p.total === 'number' && p.total > 0) genTotal.value = p.total
+          const total = genTotal.value || genDays.value
+          genStatus.value = genDone.value >= total
+            ? `已完成 ${genDone.value}/${total} 天，马上收尾…`
+            : `正在生成第 ${p.day_index} 天…（已完成 ${genDone.value}/${total} 天）`
           current.value = { ...temp, days: [...days], summary: genStatus.value }
         },
         onDay: (d) => {
@@ -235,9 +268,10 @@ async function generate() {
           current.value = { ...temp, days: [...days], summary: `正在生成…（${days.length}/${genDays.value} 天）` }
         },
         onDone: async (r) => {
-          ElMessage.success('方案生成成功！')
+          ElMessage.success('方案生成成功，已自动导入本周日程')
           await loadPlans()
           await openPlan(r.plan_id)
+          emit('generated', r.plan_id)
         },
         onError: (msg) => {
           ElMessage.error(msg)
@@ -255,7 +289,7 @@ async function generate() {
 
 function confirmGenerate() {
   ElMessageBox.confirm(
-    '将根据你的偏好、对话与健康档案生成 7 天方案，已有方案会保留在历史里。继续？',
+    `将根据你的偏好、对话与健康档案生成 ${genDays.value} 天方案，已有方案会保留在历史里。继续？`,
     '生成养生方案',
     { confirmButtonText: '开始生成', cancelButtonText: '再想想', type: 'info' },
   ).then(generate).catch(() => {})
@@ -356,7 +390,7 @@ onMounted(async () => {
     <!-- 定制向导：偏好面板 + 文字对话 -->
     <div class="page-card">
       <div>
-        <h3 class="page-title" style="margin-bottom:4px">✨ AI 养生方案定制</h3>
+        <h3 class="page-title" style="margin-bottom:4px"><AppIcon name="sparkles" :size="18" /> AI 养生方案定制</h3>
         <span class="sub">勾选偏好 + 直接和 AI 聊 → 合并生成 · 生成后可重生成 / 手动编辑</span>
       </div>
 
@@ -364,15 +398,15 @@ onMounted(async () => {
         <el-col :span="12" :xs="24">
           <div class="wizard-box">
             <div class="wizard-title">① 勾选偏好（帮你回忆，可跳过）</div>
-            <div class="pref-label">😋 口味</div>
+            <div class="pref-label"><AppIcon name="plate" :size="18" /> 口味</div>
             <el-checkbox-group v-model="prefs.taste_preferences">
               <el-checkbox v-for="t in TASTES" :key="t" :value="t">{{ t }}</el-checkbox>
             </el-checkbox-group>
-            <div class="pref-label">🚫 饮食禁忌</div>
+            <div class="pref-label"><AppIcon name="ban" :size="18" /> 饮食禁忌</div>
             <el-checkbox-group v-model="prefs.dietary_restrictions">
               <el-checkbox v-for="t in RESTRICTIONS" :key="t" :value="t">{{ t }}</el-checkbox>
             </el-checkbox-group>
-            <div class="pref-label">🏃 运动兴趣</div>
+            <div class="pref-label"><AppIcon name="run" :size="18" /> 运动兴趣</div>
             <el-checkbox-group v-model="prefs.exercise_preferences">
               <el-checkbox v-for="t in EXERCISES" :key="t" :value="t">{{ t }}</el-checkbox>
             </el-checkbox-group>
@@ -410,10 +444,36 @@ onMounted(async () => {
         </el-radio-group>
         <el-input v-model="note" placeholder="补充要求，如：下周想清淡一点" style="width:260px" maxlength="200" />
         <el-button type="success" :loading="generating" @click="confirmGenerate">
-          {{ generating ? 'AI 正在逐天生成…' : `生成 ${genDays} 天方案` }}
+          {{ generating ? '正在逐天生成…' : `生成 ${genDays} 天方案` }}
         </el-button>
       </div>
-      <el-alert v-if="generating" :title="genStatus || 'AI 正在逐天生成方案…'" type="info" :closable="false" style="margin-top:10px" />
+      <!-- 生成进度：移动端用主题化进度条（天节点 + 流光），桌面保留原提示条 -->
+      <div v-if="generating && (isMobile || props.generationOnly)" ref="progressEl" class="gp-card">
+        <div class="gp-top">
+          <div class="gp-title">
+            <span class="gp-ico"><AppIcon name="sparkles" :size="14" :stroke="2" /></span>
+            正在为你生成方案
+          </div>
+          <span class="gp-pct">{{ genPct }}%</span>
+        </div>
+        <div class="gp-track" role="progressbar" :aria-valuenow="genPct" aria-valuemin="0" aria-valuemax="100">
+          <span class="gp-fill" :style="{ width: genPct + '%' }"><i class="gp-shine" /></span>
+        </div>
+        <div class="gp-steps">
+          <span
+            v-for="n in (genTotal || genDays)" :key="n" class="gp-step"
+            :class="{ done: n <= genDone, cur: n > genDone && n === genCurrent }"
+          >
+            <AppIcon v-if="n <= genDone" name="check" :size="11" :stroke="2.8" />
+            <template v-else>{{ n }}</template>
+          </span>
+        </div>
+        <div class="gp-foot">
+          <span class="gp-status">{{ genStatus || '正在准备…' }}</span>
+          <span class="gp-hint">每天约 3~4 秒</span>
+        </div>
+      </div>
+      <el-alert v-else-if="generating" :title="genStatus || '正在逐天生成方案…'" type="info" :closable="false" style="margin-top:10px" />
     </div>
 
     <!-- 历史方案切换 -->
@@ -428,7 +488,7 @@ onMounted(async () => {
     <div v-if="current && !props.generationOnly" class="page-card">
       <div class="plan-toolbar">
         <el-alert :title="current.summary" type="success" :closable="false" class="summary-alert" />
-        <el-button :disabled="generating" @click="confirmRegenerate">🔄 重新生成</el-button>
+        <el-button :disabled="generating" @click="confirmRegenerate"> 重新生成</el-button>
       </div>
 
       <el-tabs v-model="activeDay">
@@ -440,9 +500,9 @@ onMounted(async () => {
               <el-tag size="small" style="margin-left:8px" effect="plain">全日约 {{ Math.round(day.nutrition?.calories || day.estimated_calories) }} kcal</el-tag>
             </div>
             <div class="day-head-actions">
-              <el-button size="small" :disabled="generating" @click="openEdit(day)">✏️ 编辑这一天</el-button>
+              <el-button size="small" :disabled="generating" @click="openEdit(day)"><AppIcon name="edit" :size="16" /> 编辑这一天</el-button>
               <el-button size="small" type="success" :disabled="generating || importedDays.has(day.id)" @click="importDay(day)">
-                {{ importedDays.has(day.id) ? '✓ 已导入日程' : '📥 导入日程' }}
+                {{ importedDays.has(day.id) ? '已导入日程' : '导入日程' }}
               </el-button>
             </div>
           </div>
@@ -456,7 +516,7 @@ onMounted(async () => {
               </div>
               <div class="mc-items">
                 <div v-for="item in row.items" :key="item.name" class="mc-item">
-                  <span class="mc-item-name">🍽 {{ item.name }}</span>
+                  <span class="mc-item-name"><AppIcon name="plate" :size="18" /> {{ item.name }}</span>
                   <span class="mc-item-portion">约{{ item.portion_g }}g</span>
                 </div>
                 <div v-if="!row.items?.length" class="mc-empty">这一餐还没安排</div>
@@ -472,7 +532,7 @@ onMounted(async () => {
             <el-table-column label="内容" min-width="300">
               <template #default="{ row }">
                 <div v-for="item in row.items" :key="item.name" class="meal-item">
-                  🍽 {{ item.name }} <span class="portion">约{{ item.portion_g }}g</span>
+                  <AppIcon name="plate" :size="18" /> {{ item.name }} <span class="portion">约{{ item.portion_g }}g</span>
                 </div>
               </template>
             </el-table-column>
@@ -483,17 +543,17 @@ onMounted(async () => {
 
           <el-card v-if="dayExercises(day).length" shadow="never" class="exercise-card">
             <div v-for="(ex, ei) in dayExercises(day)" :key="ei" class="exercise-row">
-              <div class="exercise-icon">{{ ei === 0 ? '🏃' : '🧘' }}</div>
+              <div class="exercise-icon"><AppIcon :name="ei === 0 ? 'run' : 'yoga'" :size="18" /></div>
               <div style="flex:1">
                 <b>{{ ex.type }}</b>
                 <span style="color:#909399;margin-left:10px">{{ ex.duration_min }} 分钟 · 消耗约 {{ ex.calories_burned }} kcal</span>
-                <div class="tips" v-if="ex.tips">💡 {{ ex.tips }}</div>
+                <div class="tips" v-if="ex.tips"><AppIcon name="bulb" :size="18" /> {{ ex.tips }}</div>
               </div>
             </div>
           </el-card>
           <div v-if="day.sleep || day.water_ml" class="plan-extra">
-            <span v-if="day.sleep">😴 {{ day.sleep.bedtime }}–{{ day.sleep.wake_at }} · 目标 {{ day.sleep.target_h }} 小时</span>
-            <span v-if="day.water_ml">💧 饮水 {{ day.water_ml }} ml</span>
+            <span v-if="day.sleep"><AppIcon name="moon" :size="18" /> {{ day.sleep.bedtime }}–{{ day.sleep.wake_at }} · 目标 {{ day.sleep.target_h }} 小时</span>
+            <span v-if="day.water_ml"><AppIcon name="droplet" :size="18" /> 饮水 {{ day.water_ml }} ml</span>
           </div>
         </el-tab-pane>
       </el-tabs>
@@ -501,9 +561,9 @@ onMounted(async () => {
       <!-- 购物清单：自动聚合方案里的食材（UI 待重做，先保功能可用） -->
       <div v-if="shoppingList.length" class="shopping-block">
         <div class="shopping-head">
-          <b>🛒 本周采购</b>
+          <b><AppIcon name="cart" :size="18" /> 本周采购</b>
           <span class="shopping-sub">{{ shoppingList.length }} 项食材 · 从方案自动聚合</span>
-          <el-button size="small" type="success" plain @click="exportShoppingList">⬇ 导出购物清单</el-button>
+          <el-button size="small" type="success" plain @click="exportShoppingList"><AppIcon name="download" :size="18" /> 导出购物清单</el-button>
         </div>
         <div class="shopping-grid">
           <div v-for="s in shoppingList" :key="s.name" class="shopping-item">
@@ -599,6 +659,68 @@ onMounted(async () => {
 .edit-meal-title { font-weight: 600; margin-bottom: 8px; }
 .edit-item { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
 
+/* ============ 生成进度条（纸绿主题） ============ */
+.gp-card {
+  margin-top: 12px; padding: 12px 13px 11px;
+  background: linear-gradient(180deg, #eef6da 0%, #e7f2cc 100%);
+  border: 1px solid #d9e6bf; border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'HarmonyOS Sans SC',
+    'Microsoft YaHei', sans-serif;
+}
+.gp-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.gp-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 800; color: #171a14; }
+.gp-ico {
+  width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  background: #c2e07c; color: #171a14; box-shadow: 0 4px 10px rgba(122, 152, 40, 0.25);
+}
+.gp-pct {
+  font-size: 15px; font-weight: 800; color: #171a14;
+  font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+}
+.gp-track {
+  position: relative; height: 10px; margin-top: 10px;
+  border-radius: 999px; overflow: hidden;
+  background: #ffffff;
+  box-shadow: inset 0 1px 2px rgba(28, 36, 22, 0.08), 0 0 0 1px rgba(180, 212, 106, 0.35);
+}
+.gp-fill {
+  position: relative; display: block; height: 100%; min-width: 10px;
+  border-radius: 999px; overflow: hidden;
+  background: linear-gradient(90deg, #a8cf58 0%, #c2e07c 55%, #b4d46a 100%);
+  transition: width 0.55s cubic-bezier(0.22, 0.8, 0.24, 1);
+}
+.gp-shine {
+  position: absolute; top: 0; left: 0; width: 42%; height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+  animation: gp-slide 1.15s linear infinite;
+}
+@keyframes gp-slide {
+  from { transform: translateX(-130%); }
+  to { transform: translateX(340%); }
+}
+.gp-steps { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.gp-step {
+  width: 21px; height: 21px; border-radius: 50%;
+  display: grid; place-items: center;
+  font-size: 10px; font-weight: 800; color: #6d7565;
+  background: #fff; border: 1px solid #d9e6bf;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+.gp-step.done { background: #171a14; color: #c2e07c; border-color: #171a14; }
+.gp-step.cur {
+  background: #c2e07c; color: #171a14; border-color: #a8cf58;
+  box-shadow: 0 0 0 3px rgba(194, 224, 124, 0.45);
+  transform: scale(1.06);
+}
+.gp-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 8px;
+}
+.gp-status { font-size: 11.5px; font-weight: 700; color: #3f4639; line-height: 1.45; }
+.gp-hint { font-size: 10.5px; color: #6d7565; flex: none; }
+
 /* ============ 手机端 ============ */
 .day-head-mobile {
   flex-direction: column;
@@ -647,5 +769,46 @@ onMounted(async () => {
   .edit-item { flex-wrap: wrap; }
   .edit-item .el-input { flex: 1 1 100% !important; }
   .chat-list { max-height: 300px; }
+
+  /* —— 统一纸绿 / 青柠皮肤（仅手机宽度） —— */
+  .page-title { color: var(--ink); }
+  .sub { color: var(--muted); font-size: 12.5px; line-height: 1.55; }
+  .wizard-box {
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--soft);
+    padding: 12px 12px 14px;
+  }
+  .wizard-title { color: var(--ink); font-weight: 800; font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+  .wizard-title.chat-title { color: var(--ink); }
+  .pref-label { color: var(--ink-2); font-size: 12.5px; font-weight: 700; }
+  .chat-list { padding: 6px 2px; }
+  .chat-row.user .bubble {
+    background: var(--grad);
+    color: var(--ink);
+    border-radius: 16px 16px 6px 16px;
+    box-shadow: 0 6px 14px rgba(122, 152, 40, 0.18);
+  }
+  .chat-row.assistant .bubble {
+    background: #fff;
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 16px 16px 16px 6px;
+    box-shadow: 0 4px 10px rgba(28, 36, 22, 0.04);
+  }
+  .chat-empty { color: var(--muted); }
+  .session-msg.user b { color: var(--green-tx); }
+  .session-msg.assistant b { color: var(--green-tx); }
+  .shopping-item {
+    background: var(--soft);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .shopping-name { color: var(--ink); }
+  .shopping-amount { color: var(--muted); }
+  .shopping-head b { color: var(--ink); }
+  .shopping-sub { color: var(--muted); }
+  .tips { color: var(--muted); }
+  .session-time { color: var(--muted); }
 }
 </style>

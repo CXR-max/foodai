@@ -171,9 +171,39 @@ def _sync_checkin(
                        task_key=task_key, status="pending")
         db.add(task)
         db.flush()
-    if note is not None and task.status != "done":
+    # 达标后又删记录/回落 → 任务退回待完成（积分不回收，留痕）
+    if task.status == "done":
+        task.status = "pending"
+        task.points_awarded = 0
+    if note is not None:
         task.note = note[:200]
     return task
+
+
+def revert_record_checkin(db: Session, user_id: int, day: date, task_key: str,
+                          still_achieved: bool = False, note: str | None = None) -> None:
+    """删除饮水/睡眠记录后重算打卡状态：达标则保持完成，否则回退。
+
+    纯记录自动生成的打卡（没绑定方案天）在不再达标时直接删除，避免日历上留下
+    一条没有来源的待办；方案里的任务则退回 pending，用户可以再记录。
+    """
+    task = (db.query(CheckIn)
+            .filter(CheckIn.user_id == user_id, CheckIn.check_date == day,
+                    CheckIn.task_key == task_key)
+            .first())
+    if task is None:
+        return
+    if still_achieved:
+        if task.status != "done":
+            task.status = "done"
+        return
+    if not task.plan_day_id:
+        db.delete(task)
+        return
+    task.status = "pending"
+    task.points_awarded = 0
+    if note is not None:
+        task.note = note[:200]
 
 
 def sync_sleep_checkin(

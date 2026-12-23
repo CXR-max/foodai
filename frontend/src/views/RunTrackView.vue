@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 跑步中（全屏）：预热定位 → 3-2-1 → 实时轨迹/配速 → 长按结束 → 保存
 // 只做手机端；定位实现走 @/platform/location，将来打 App 包只换那一层
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -338,12 +339,12 @@ onBeforeUnmount(() => {
     </header>
 
     <div v-if="revengeName" class="revenge-tip">
-      ⚔️ 跑一个闭环，把 <b>{{ revengeName }}</b> 的地切回来
+      <AppIcon name="bolt" :size="18" /> 跑一个闭环，把 <b>{{ revengeName }}</b> 的地切回来
     </div>
 
     <div v-if="active && loopPreview" class="loop-tip" :class="{ ready: loopPreview.closed }">
       <template v-if="loopPreview.closed">
-        ✅ 闭环已形成 · 预计圈下 {{ fmtPreviewArea(loopPreview.area) }}
+        <AppIcon name="check-circle" :size="18" /> 闭环已形成 · 预计圈下 {{ fmtPreviewArea(loopPreview.area) }}
       </template>
       <template v-else>
         还差 {{ Math.ceil(loopPreview.gap) }}m 回到起点附近就能圈地
@@ -352,7 +353,7 @@ onBeforeUnmount(() => {
 
     <!-- 不安全来源：提前说清楚原因和办法，避免"一直转圈以为坏了" -->
     <div v-if="!isSecure && !isDemo" class="blocker">
-      <div class="blocker-icon">🔒</div>
+      <div class="blocker-icon"><AppIcon name="lock" :size="18" /></div>
       <h3>当前环境不允许定位</h3>
       <p>浏览器规定：只有 <b>HTTPS</b> 或 <b>localhost</b> 才能获取位置。你现在用的是 <code>http://局域网IP</code>，定位会被直接拒绝。</p>
       <p class="blocker-tip">

@@ -109,6 +109,7 @@ export const getFeed = (params: {
   cursor?: number | null
   limit?: number
   author_uid?: number
+  q?: string
 }) => get<{ items: Post[]; next_cursor: number | null; has_more: boolean }>('/community/posts', params)
 
 export const getPost = (id: number) => get<Post>(`/community/posts/${id}`)
@@ -163,6 +164,13 @@ export const getUserProfile = (uid: number) => get<UserProfile>(`/community/user
 
 export const updateMe = (data: { nickname?: string; bio?: string; avatar_url?: string }) =>
   patch<Author>('/community/me', data)
+
+/** 更换头像：上传图片，后端裁成 256px 正方形并回写资料 */
+export function uploadAvatar(file: File) {
+  const fd = new FormData()
+  fd.append('file', file)
+  return post<Author>('/community/me/avatar', fd, { timeout: 60000 })
+}
 
 // ---------- 好友 ----------
 export const sendFriendRequest = (uid: number, message = '') =>

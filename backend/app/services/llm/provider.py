@@ -192,8 +192,18 @@ class SolverProvider(MockProvider):
         yield {"type": "day",
                "day": build_day(profile_ctx, day_index, days, prior_days, note, self._plan_meta)}
 
-    def chat(self, messages: list[dict]) -> str:
-        reply = self.base.chat(messages)
+    def chat(self, messages: list[dict], max_tokens: int | None = None) -> str:
+        # 必须透传 max_tokens：打卡点评 / 教练 / 周报都会按场景传上限，
+        # 少这个参数会 TypeError（教练对话直接 500、点评静默消失）
+        reply = self.base.chat(messages, max_tokens=max_tokens)
+        self._used = self.base.active_name
+        return reply
+
+    def chat_json(self, messages: list[dict], model: str | None = None,
+                  max_tokens: int | None = None, timeout: float | None = None) -> str:
+        """意图抽取等结构化调用：转发到底层 Provider（保留各自的超时/模型设置）"""
+        reply = self.base.chat_json(messages, model=model,
+                                    max_tokens=max_tokens, timeout=timeout)
         self._used = self.base.active_name
         return reply
 

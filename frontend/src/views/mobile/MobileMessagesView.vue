@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 消息列表：一对一私聊会话（好友之间才能聊）
 import '@/styles/community.css'
 import { onMounted, ref } from 'vue'
@@ -24,7 +25,7 @@ onMounted(async () => {
 <template>
   <div class="mc-page immersive">
     <div class="mc-top">
-      <button class="mc-back" @click="router.back()">‹</button>
+      <button class="mc-back" aria-label="返回" @click="router.back()"><AppIcon name="back" :size="22" :stroke="2" /></button>
       <div class="mc-top-title">消息</div>
       <button class="mc-top-act" @click="router.push('/m/friends')">找人</button>
     </div>
@@ -32,10 +33,13 @@ onMounted(async () => {
     <div class="mc-wrap" style="padding-top: 10px">
       <div v-if="loading" class="mc-loading">加载中…</div>
       <div v-else-if="!items.length" class="mc-empty">
-        <span class="big">💬</span>
+        <span class="big"><AppIcon name="message" :size="26" :stroke="1.8" /></span>
         还没有聊天，加个好友聊两句
+        <span class="s-hint">和好友互相鼓励，坚持更容易</span>
         <div style="margin-top: 14px">
-          <button class="mc-btn primary" @click="router.push('/m/friends')">去找人</button>
+          <button class="mc-btn primary" @click="router.push('/m/friends')">
+            <AppIcon name="users" :size="15" :stroke="2" /> 去找人
+          </button>
         </div>
       </div>
       <div v-else class="mc-card">

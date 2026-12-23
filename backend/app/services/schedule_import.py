@@ -55,6 +55,18 @@ def import_plan_days(db: Session, user_id: int, plan_days: list[PlanDay]) -> dic
                     .filter(CheckIn.user_id == user_id, CheckIn.check_date == day).all())
         by_key = {c.task_key: c for c in existing if c.task_key}
 
+        # 「按处方完成」先落了一条 workout 打卡（未绑定方案天）→ 导入时收编为方案的运动任务，
+        # 不再多建一条 pending，避免同一天出现两条运动打卡
+        if "exercise" in desired and "exercise" not in by_key:
+            adopt = next((t for t in existing
+                          if t.task_key == "workout" and t.status == "done"
+                          and not t.plan_day_id), None)
+            if adopt is not None:
+                adopt.task_key = "exercise"
+                adopt.check_type = "exercise"
+                adopt.plan_day_id = plan_day.id
+                by_key["exercise"] = adopt
+
         for key, ctype in desired.items():
             task = by_key.get(key)
             if task is None:
@@ -62,6 +74,9 @@ def import_plan_days(db: Session, user_id: int, plan_days: list[PlanDay]) -> dic
                                task_key=key, status="pending", plan_day_id=plan_day.id))
                 created.append(key)
             elif task.status == "done":
+                # 已完成的打卡保留内容；若还没绑定方案天则补上，详情才取得到处方
+                if not task.plan_day_id:
+                    task.plan_day_id = plan_day.id
                 kept.append(key)
             else:
                 task.plan_day_id = plan_day.id

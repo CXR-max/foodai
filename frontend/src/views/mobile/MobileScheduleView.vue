@@ -2,7 +2,7 @@
 // 移动端「日程」：今日主卡（完成度圆环 + 5 项指标）+ 打卡日历 + 今日任务时间轴
 // + 快捷记录（喝水/拍照记餐/记体重/记睡眠）+ 个人分析 + 睡眠与自查
 // 视觉按《移动端五页演示》日程页落地；业务口径、接口调用与改造前完全一致
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import * as checkinApi from '@/api/checkin'
@@ -25,8 +25,8 @@ function fmt(d: Date) {
   return `${d.getFullYear()}-${m}-${day}`
 }
 
-const today = fmt(new Date())
-const selected = ref(today)
+const today = ref(fmt(new Date()))
+const selected = ref(today.value)
 const items = ref<CheckInItem[]>([])
 /** 这天的方案被系统调整过（撤销后后端会给 null，标记自动消失） */
 const dayAdapted = ref<CheckInAdapted | null>(null)
@@ -52,7 +52,7 @@ const dateLabel = computed(() => {
 const weekLabel = computed(() => {
   const d = new Date(`${selected.value}T00:00:00`)
   const week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][d.getDay()]
-  return selected.value === today ? `${week} · 今天` : week
+  return selected.value === today.value ? `${week} · 今天` : week
 })
 const doneCount = computed(() => summary.value?.tasks.done || 0)
 const totalCount = computed(() => summary.value?.tasks.total || items.value.length || 0)
@@ -103,7 +103,7 @@ const dietCls = computed(() => {
 // 结构项折叠一行：脂肪/碳水/纤维/钠/糖，只展示不卡打卡
 const structureText = computed(() =>
   (summary.value?.diet?.structure || [])
-    .map((i) => `${i.label} ${i.value ?? '—'}${i.unit}${i.status === 'in_range' ? ' ✓' : ` ${i.status_text}`}`)
+    .map((i) => `${i.label} ${i.value ?? '—'}${i.unit}${i.status === 'in_range' ? ' ' : ` ${i.status_text}`}`)
     .join(' · '),
 )
 const sleepBand = computed(() => bands.value.find((b) => b.key === 'sleep'))
@@ -453,8 +453,8 @@ function stateOf(stat?: DayStat): 'full' | 'ok' | 'low' | 'miss' {
 const monthStat = computed(() => {
   const [y, m] = month.value.split('-').map(Number)
   const last = new Date(y, m, 0).getDate()
-  const isCur = month.value === today.slice(0, 7)
-  const upto = isCur ? Number(today.slice(8, 10)) : last
+  const isCur = month.value === today.value.slice(0, 7)
+  const upto = isCur ? Number(today.value.slice(8, 10)) : last
   const ok = monthDays.value.filter((d) => d.date.slice(8, 10) <= `${upto}`.padStart(2, '0') && stateOf(d) === 'full').length
   return { ok, upto }
 })
@@ -687,8 +687,12 @@ async function markDone(it: CheckInItem) {
 // ---- 饮水（快捷行只保留 +200，详细进度在时间轴的饮水任务里看） ----
 async function drink(ml: number) {
   if (ml <= 0) return
-  const r = await wellnessApi.addWater(ml, selected.value)
-  ElMessage.success(r.achieved ? `今日饮水达标 ${r.total_ml} ml 🎉` : `已喝 ${r.total_ml} / ${r.target_ml} ml`)
+  if (selected.value !== today.value) {
+    ElMessage.info('只能记录今天的饮水，切回今天再记')
+    return
+  }
+  const r = await wellnessApi.addWater(ml, today.value)
+  ElMessage.success(r.achieved ? `今日饮水达标 ${r.total_ml} ml ` : `已喝 ${r.total_ml} / ${r.target_ml} ml`)
   await load()
 }
 
@@ -712,6 +716,10 @@ const sleepTip = computed(() => {
 const planSleep = computed(() => (summary.value?.plan?.sleep || {}) as { bedtime?: string; wake_at?: string })
 
 function openSleep() {
+  if (selected.value !== today.value) {
+    ElMessage.info('只能记录今天的睡眠，补记历史请到健康档案')
+    selected.value = today.value
+  }
   sleepForm.value = {
     bedtime: sleep.value?.bedtime || planSleep.value.bedtime || '23:00',
     wakeAt: sleep.value?.wake_at || planSleep.value.wake_at || '07:00',
@@ -724,14 +732,14 @@ async function saveSleep() {
   sleepSaving.value = true
   try {
     const r = await wellnessApi.saveSleep({
-      sleep_date: selected.value,
+      sleep_date: today.value,
       bedtime: sleepForm.value.bedtime,
       wake_at: sleepForm.value.wakeAt,
       quality_score: sleepForm.value.quality,
     })
     ElMessage.success(
       r.checkin.achieved
-        ? `睡眠 ${(r.sleep.duration_h || 0).toFixed(1)} 小时，已达标 🎉`
+        ? `睡眠 ${(r.sleep.duration_h || 0).toFixed(1)} 小时，已达标 `
         : `睡眠 ${(r.sleep.duration_h || 0).toFixed(1)} 小时，低于计划 ${r.target_min_h} 小时`,
     )
     sleepOpen.value = false
@@ -843,9 +851,26 @@ const ICON_PATHS: Record<string, string[]> = {
   chevron: ['M6 9.5l6 6 6-6'],
 }
 
+// 跨过零点后，页面上的「今天」/默认日期 / 时间轴要跟着换天
+let dayTimer: number | null = null
+const dayKey = ref(today.value)
+function checkDay() {
+  const now = fmt(new Date())
+  if (now === dayKey.value) return
+  if (selected.value === dayKey.value) selected.value = now
+  dayKey.value = now
+  today.value = now
+  load()
+}
 onMounted(() => {
   load()
   loadAnalysis()
+  dayTimer = window.setInterval(checkDay, 60000)
+  document.addEventListener('visibilitychange', checkDay)
+})
+onBeforeUnmount(() => {
+  if (dayTimer !== null) window.clearInterval(dayTimer)
+  document.removeEventListener('visibilitychange', checkDay)
 })
 </script>
 
@@ -1082,7 +1107,7 @@ onMounted(() => {
 
       <!-- ===== 快捷记录：四个入口一行，不占整块卡片 ===== -->
       <div class="quick-acts">
-        <button class="qa" @click="drink(200)">
+        <button class="qa" :disabled="selected !== today" @click="drink(200)">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
             <path v-for="(d, i) in ICON_PATHS.drop" :key="i" :d="d" />
           </svg>
@@ -1100,7 +1125,7 @@ onMounted(() => {
           </svg>
           <span>记体重</span>
         </button>
-        <button class="qa" @click="openSleep">
+        <button class="qa" :disabled="selected !== today" @click="openSleep">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
             <path v-for="(d, i) in ICON_PATHS.moon" :key="i" :d="d" />
           </svg>
@@ -1488,7 +1513,7 @@ onMounted(() => {
 
   /* 吃掉 el-main 的 10px 内边距与底部 tabBar 预留；左右用阴影补齐，避免负 margin 撑出横向滚动 */
   margin: -10px 0 calc(-70px - env(safe-area-inset-bottom, 0px));
-  padding: 0 0 calc(72px + env(safe-area-inset-bottom, 0px));
+  padding: 0 0 calc(88px + env(safe-area-inset-bottom, 0px));
   min-height: calc(100vh - 52px);
   background: var(--paper);
   box-shadow: 0 0 0 10px var(--paper);
@@ -2049,6 +2074,7 @@ onMounted(() => {
 }
 .qa .ico { width: 20px; height: 20px; color: var(--ink-2); flex: 0 0 20px; }
 .qa:active { transform: scale(0.95); background: var(--mint-2); }
+.qa:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 
 /* ============ 个人分析（结论卡） ============ */
 .ana-card {

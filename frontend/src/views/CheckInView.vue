@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppIcon from '@/components/AppIcon.vue'
 // 健康打卡页：月历总览（完成度打点）+ 单日任务逐项打卡 + 手动运动打卡
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -93,6 +94,24 @@ function toDateStr(v: string | Date): string {
 
 const selectedDateStr = computed(() => toDateStr(selectedDate.value as string | Date))
 
+// 任务类型：睡眠 / 饮水也是 check_type=exercise，但提醒时不能一律当成运动
+const TASK_TYPE_LABEL: Record<string, string> = { diet: '饮食', exercise: '运动', sleep: '睡眠', water: '饮水' }
+function typeOf(item: CheckInItem) {
+  if (item.check_type === 'diet') return 'diet'
+  if (item.task_key === 'sleep' || item.task_key === 'water') return item.task_key
+  return 'exercise'
+}
+const typeLabel = (item: CheckInItem) => TASK_TYPE_LABEL[typeOf(item)] || '任务'
+function typeTag(item: CheckInItem): 'success' | 'warning' | 'info' | 'primary' {
+  const t = typeOf(item)
+  return t === 'diet' ? 'success' : t === 'exercise' ? 'warning' : t === 'sleep' ? 'info' : 'primary'
+}
+function exList(item: CheckInItem) {
+  const d = item.detail
+  if (!d) return [] as { type: string; duration_min: number; calories_burned: number; tips?: string }[]
+  return Array.isArray(d) ? d : [d]
+}
+
 // 防刷分：只能打卡今天；漏打的日子走商城补签卡
 const isToday = computed(() => selectedDateStr.value === todayStr())
 
@@ -106,7 +125,7 @@ function showPraise(text: string | null | undefined) {
   localStorage.setItem(`ai_praise_${todayStr()}`, text)
 }
 
-// ★ 修复：切换日期时右侧任务面板要跟着刷新（之前只在页面加载时请求一次，
+//  修复：切换日期时右侧任务面板要跟着刷新（之前只在页面加载时请求一次，
 //   导致点任何日期右侧显示的都是进页面那天的数据）
 watch(selectedDate, (v) => {
   const d = toDateStr(v as unknown as string | Date)
@@ -139,7 +158,7 @@ async function reloadAll() {
   auth.fetchMe().catch(() => {})
 }
 
-// 日历单元格：显示完成度 n/n，全清显示 🎉
+// 日历单元格：显示完成度 n/n，全清显示 
 function cellSlot(date: Date) {
   const key = formatDate(date)
   const stat = statByDate.value[key]
@@ -175,7 +194,7 @@ onMounted(reloadAll)
       <!-- 左：月历 -->
       <el-col :span="13" :xs="24">
         <div class="page-card">
-          <h3 class="page-title">📅 打卡日历（显示每日完成度）</h3>
+          <h3 class="page-title"><AppIcon name="calendar" :size="18" /> 打卡日历（显示每日完成度）</h3>
           <el-calendar v-model="selectedDate as any">
             <template #date-cell="{ data }">
               <div class="cell" @click="selectedDate = data.day">
@@ -183,7 +202,7 @@ onMounted(reloadAll)
                 <span v-if="cellSlot(new Date(data.day)).stat" class="mark"
                       :class="{ alldone: cellSlot(new Date(data.day)).stat!.done === cellSlot(new Date(data.day)).stat!.total }">
                   {{ cellSlot(new Date(data.day)).stat!.done }}/{{ cellSlot(new Date(data.day)).stat!.total }}
-                  <i v-if="cellSlot(new Date(data.day)).stat!.done === cellSlot(new Date(data.day)).stat!.total">🎉</i>
+                  <i v-if="cellSlot(new Date(data.day)).stat!.done === cellSlot(new Date(data.day)).stat!.total"><AppIcon name="sparkles" :size="18" /></i>
                 </span>
               </div>
             </template>
@@ -195,32 +214,40 @@ onMounted(reloadAll)
       <el-col :span="11" :xs="24">
         <div class="page-card">
           <h3 class="page-title">
-            ✅ {{ selectedDateStr }} 的任务
+            <AppIcon name="check-circle" :size="18" /> {{ selectedDateStr }} 的任务
             <el-tag :type="daySummary.all_done ? 'success' : 'info'" style="margin-left:auto">
               {{ daySummary.done }}/{{ daySummary.total }} 已完成
             </el-tag>
           </h3>
-          <el-alert v-if="daySummary.all_done" title="当日任务全部完成，太棒了！🎉" type="success" :closable="false" style="margin-bottom:10px" />
+          <el-alert v-if="daySummary.all_done" title="当日任务全部完成，太棒了！" type="success" :closable="false" style="margin-bottom:10px" />
           <el-alert v-if="!isToday" title="仅当天可打卡：历史漏打的可在「积分商城」兑换补签卡补签" type="warning" :closable="false" style="margin-bottom:10px" />
           <el-empty v-if="!dayItems.length" description="这一天还没有任务 · 说明方案还没导入到这天，去「养生方案」页导入" :image-size="70" />
 
           <div v-for="item in dayItems" :key="item.id" class="task">
             <div class="task-main">
               <div class="task-title">
-                <el-tag size="small" :type="item.check_type === 'diet' ? 'success' : 'warning'">
-                  {{ item.check_type === 'diet' ? '饮食' : '运动' }}
+                <el-tag size="small" :type="typeTag(item)">
+                  {{ typeLabel(item) }}
                 </el-tag>
                 <b style="margin-left:8px">{{ item.label }}</b>
                 <span v-if="item.status === 'done'" class="pts">+{{ item.points_awarded }}分</span>
               </div>
               <!-- 待完成任务展示方案餐详情 -->
               <div v-if="item.status === 'pending' && item.detail" class="task-detail">
-                <template v-if="item.detail.items">
+                <template v-if="item.check_type === 'diet' && item.detail.items">
                   <span v-for="i2 in item.detail.items" :key="i2.name" class="dish">{{ i2.name }} 约{{ i2.portion_g }}g；</span>
                   <span class="cal">约 {{ item.detail.calories }} kcal</span>
                 </template>
+                <template v-else-if="item.task_key === 'sleep'">
+                  {{ item.detail.bedtime || '23:00' }} 入睡 · {{ item.detail.wake_at || '07:00' }} 起床 · 目标 {{ item.detail.target_h }} 小时<span v-if="item.detail.tips"> · {{ item.detail.tips }}</span>
+                </template>
+                <template v-else-if="item.task_key === 'water'">
+                  目标 {{ item.detail.water_ml }} ml
+                </template>
                 <template v-else>
-                  {{ item.detail.type }} {{ item.detail.duration_min }} 分钟（约消耗 {{ item.detail.calories_burned }} kcal）
+                  <span v-for="(ex, xi) in exList(item)" :key="xi">
+                    {{ ex.type }} {{ ex.duration_min }} 分钟（约消耗 {{ ex.calories_burned }} kcal）<span v-if="xi < exList(item).length - 1">；</span>
+                  </span>
                 </template>
               </div>
               <div v-else-if="item.status === 'done' && item.exercise_type" class="task-detail">
@@ -232,14 +259,14 @@ onMounted(reloadAll)
               type="success" size="small" :disabled="!isToday"
               @click="complete(item)"
             >打卡 +3</el-button>
-            <el-tag v-else type="success" effect="plain">✓ 完成</el-tag>
+            <el-tag v-else type="success" effect="plain"> 完成</el-tag>
           </div>
         </div>
 
         <!-- AI 教练点评（持久卡片，展示今天最新一条；localStorage 按日期保存，刷新不丢） -->
         <div v-if="aiPraise" class="page-card ai-praise">
           <div class="ai-praise-head">
-            <span class="ai-praise-title">🤖 AI 教练点评</span>
+            <span class="ai-praise-title"><AppIcon name="robot" :size="18" /> AI 教练点评</span>
             <span class="ai-praise-sub">根据你今天的打卡数据生成</span>
           </div>
           <p class="ai-praise-text">{{ aiPraise }}</p>
@@ -247,7 +274,7 @@ onMounted(reloadAll)
 
         <!-- 手动运动打卡 -->
         <div class="page-card">
-          <h3 class="page-title">🏃 手动运动打卡（每日首次 +2 分）</h3>
+          <h3 class="page-title"><AppIcon name="run" :size="18" /> 手动运动打卡（每日首次 +2 分）</h3>
           <p class="ex-tip">按 <b>个性化模型</b> 计算消耗：MET × 体重 × 时长，再结合你的性别 / 年龄 / 体脂 / 体能修正</p>
           <div class="ex-form">
             <el-select v-model="exForm.exercise_type" style="width:130px">
@@ -270,7 +297,7 @@ onMounted(reloadAll)
     </el-row>
 
     <!-- 运动消耗确认弹窗 -->
-    <el-dialog v-model="burnDialog" title="🏃 运动消耗预估（个性化）" :width="isMobile ? '100%' : '480px'" :fullscreen="isMobile">
+    <el-dialog v-model="burnDialog" title="运动消耗预估（个性化）" :width="isMobile ? '100%' : '480px'" :fullscreen="isMobile">
       <div v-loading="burnLoading" style="min-height:160px">
         <template v-if="burnInfo">
           <!-- 强度切换（弹窗内也可改，实时重算） -->

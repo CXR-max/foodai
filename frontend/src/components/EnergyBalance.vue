@@ -6,6 +6,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { getEnergy } from '@/api/stats'
 import type { EnergyResult } from '@/api/stats'
+import AppIcon from '@/components/AppIcon.vue'
 
 const router = useRouter()
 const e = ref<EnergyResult | null>(null)
@@ -45,7 +46,7 @@ const bandSourceText = computed(() => {
 <template>
   <section class="block">
     <h3 class="block-title">
-      ⚖️ 能量天平
+      <AppIcon name="scale" :size="17" /> 能量天平
       <em>吃动平衡</em>
     </h3>
     <div class="card eb-card">
@@ -88,16 +89,20 @@ const bandSourceText = computed(() => {
             <b>{{ e.burn.bmr }}</b><i>kcal</i>
           </div>
           <div class="eb-row">
-            <span>运动打卡 <em class="tag-manual">手动</em></span>
-            <b>{{ e.burn.checkin }}</b><i>kcal</i>
+            <span>日常活动 <em>档案估算</em></span>
+            <b>{{ e.burn.baseline_activity ?? Math.max(0, (e.burn.tdee || 0) - e.burn.bmr) }}</b><i>kcal</i>
           </div>
           <div class="eb-row">
-            <span>手环活动 <em class="tag-band">设备</em></span>
-            <b>{{ e.burn.band }}</b><i>kcal</i>
+            <span>
+              额外运动
+              <em class="tag-manual">打卡 {{ e.burn.checkin }}</em>
+              <em class="tag-band">手环 {{ e.burn.band }}</em>
+            </span>
+            <b>{{ e.burn.extra_activity ?? 0 }}</b><i>kcal</i>
           </div>
           <div class="eb-row eb-total">
-            <span>活动消耗合计</span>
-            <b>{{ e.burn.activity }}</b><i>kcal</i>
+            <span>总消耗合计</span>
+            <b>{{ e.burn.total }}</b><i>kcal</i>
           </div>
         </div>
 
@@ -113,7 +118,7 @@ const bandSourceText = computed(() => {
 
       <!-- 融合：身体推演模拟器入口（卡片底部，独立于能量数据状态，始终可进） -->
       <button class="eb-whatif" type="button" @click="router.push('/m/whatif')">
-        <span class="eb-whatif-icon">🔮</span>
+        <span class="eb-whatif-icon"><AppIcon name="wand" :size="19" /></span>
         <span class="eb-whatif-text">
           <b>试试改变习惯，看看 3 个月后会怎样</b>
           <em>身体推演 · 少吃一点 / 多走一点，即时对比体重曲线</em>
@@ -192,6 +197,46 @@ const bandSourceText = computed(() => {
 .eb-whatif-text b { font-size: 12.5px; font-weight: 700; color: #3f6b28; }
 .eb-whatif-text em { font-style: normal; font-size: 10.5px; color: #8a9a7d; line-height: 1.4; }
 .eb-whatif-arrow { flex: none; font-size: 20px; color: #7aa828; font-weight: 700; }
+
+@media (max-width: 768px) {
+  .block-title { font-size: 14.5px; font-weight: 800; color: var(--ink, #171a14); margin: 8px 4px 8px; padding-right: 56px; }
+  .block-title em { color: var(--muted, #6d7565); }
+  .card {
+    border-radius: 22px; padding: 16px;
+    box-shadow: var(--shadow, 0 10px 26px rgba(28, 36, 22, 0.07));
+  }
+  .eb-track { stroke: #eef4e0; }
+  .eb-arc.intake { stroke: #97c459; }
+  .eb-arc.burn { stroke: #c9973a; }
+  .eb-center b { color: var(--ink, #171a14); font-weight: 800; }
+  .eb-center span { color: var(--muted, #6d7565); }
+  .eb-gap-label { color: var(--muted, #6d7565); }
+  .eb-gap b.over { color: var(--amber, #b8791a); }
+  .eb-gap b.under { color: #6f9226; }
+  .eb-gap-unit { color: #8b937f; }
+  .eb-breakdown { background: var(--soft, #f7faee); border-radius: 14px; padding: 11px 12px; }
+  .eb-row { color: var(--ink-2, #3f4639); }
+  .eb-row em { background: var(--mint, #e9f3cc); color: #4d6b12; font-weight: 700; }
+  .eb-row em.tag-manual { background: #fdf3e6; color: var(--amber, #b8791a); }
+  .eb-row em.tag-band { background: var(--mint, #e9f3cc); color: #4d6b12; }
+  .eb-row b { color: var(--ink, #171a14); }
+  .eb-row i { color: var(--muted, #6d7565); }
+  .eb-total { border-top: 1px dashed var(--line, #e6edd6); }
+  .eb-total b { color: var(--amber, #b8791a); }
+  .eb-verdict { color: var(--ink-2, #3f4639); }
+  .eb-foot { color: var(--muted, #6d7565); }
+  .skeleton { color: var(--muted, #6d7565); }
+  .eb-whatif {
+    border: 1px solid var(--line, #e6edd6);
+    border-radius: 16px;
+    background: var(--soft, #f7faee);
+    padding: 12px 56px 12px 12px;
+  }
+  .eb-whatif:active { background: var(--mint, #e9f3cc); }
+  .eb-whatif-text b { color: var(--ink, #171a14); font-weight: 800; }
+  .eb-whatif-text em { color: var(--muted, #6d7565); }
+  .eb-whatif-arrow { color: var(--green-tx, #6f9226); }
+}
 
 @media (max-width: 360px) {
   .eb-ring, .eb-svg { width: 92px; height: 92px; }

@@ -133,6 +133,35 @@ def save_image(data: bytes, content_type: str) -> dict:
     return {"type": "image", "url": _public_url(path), "w": w, "h": h}
 
 
+def save_avatar(data: bytes, content_type: str) -> str:
+    """头像：校验 → 居中裁成正方形 → 256px JPEG 落盘，返回可公开访问的地址。"""
+    try:
+        validate_image(data)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        import io
+
+        from PIL import Image
+
+        with Image.open(io.BytesIO(data)) as img:
+            rgb = img.convert("RGB")
+            w, h = rgb.size
+            side = min(w, h)
+            left, top = (w - side) // 2, (h - side) // 2
+            rgb = rgb.crop((left, top, left + side, top + side)).resize(
+                (256, 256), Image.LANCZOS)
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=86)
+            packed = buf.getvalue()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="图片解析失败，请换一张") from exc
+    name = f"{uuid.uuid4().hex}.jpg"
+    path = MEDIA_DIR / name
+    path.write_bytes(packed)
+    return _public_url(path)
+
+
 async def save_video(file: UploadFile) -> dict:
     """视频：分块写盘（不整段读进内存），返回可直接播放的地址。"""
     ext = VIDEO_TYPES.get((file.content_type or "").lower())

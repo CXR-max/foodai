@@ -11,7 +11,7 @@
 - 降级链：纤维 → 钠 → 糖（结构项转软并留痕）；能量与蛋白/脂肪/碳水的上下限**永不降**
 - 出餐后逐日复核（services/nutrition_check）：越界就重排，仍越界则拒绝出方案
 - 软目标：热量偏离、餐次占比 28/38/28/6、口味命中、避免和前几天重复
-- 限时：单次求解 0.8 秒
+- 限时：单次求解默认 3.5 秒（关 presolve，首个可行解约 1 秒）
 - 营养值：全部由 foods_data 按实际克重重算，不写死任何营养数字
 """
 from __future__ import annotations
@@ -23,6 +23,7 @@ from typing import Any
 
 from ortools.sat.python import cp_model
 
+from app.core.config import settings
 from app.services import food_layers, food_text, nutrition, nutrition_check, plan_targets
 from app.services.llm import foods_data
 from app.services.llm.schemas import (
@@ -92,12 +93,12 @@ MAX_DISHES_PER_MEAL = 3
 # 加餐是小食组合（水果 + 酸奶 + 几颗坚果很正常），上限放宽到 4 道——
 # 指南要求每天 12 种以上，正餐 3×3=9 种不够，缺额靠加餐补
 MAX_DISHES_SNACK = 4
-SOLVER_TIME_LIMIT = 3.0        # 常规单次求解限时（秒）：先快速试，超时不等于无解
+SOLVER_TIME_LIMIT = float(settings.SOLVER_TIME_LIMIT)   # 常规单次求解限时（秒），.env 可调
 # 融合主分支全量营养库（1850 条）后，CP-SAT 模型明显变大，3~8 s 内常返回
 # UNKNOWN（没在时限内找到解）而不是 INFEASIBLE（数学上无解）。旧逻辑把两者
 # 都当「无解」直接拒出方案，导致手机端 3 天 / 7 天方案都生成失败。
 # 实测同一模型给到 20~30 s 即可求出 12 道菜的合规方案，故超时时加时重试。
-SOLVER_TIMEOUT_RETRY_LIMIT = 20.0
+SOLVER_TIMEOUT_RETRY_LIMIT = float(settings.SOLVER_TIMEOUT_RETRY_LIMIT)
 
 # CP-SAT 只能处理整数：统一放大 10 倍（热量 0.1 kcal，蛋白 0.1 g）
 SCALE = 10
@@ -452,6 +453,37 @@ def _apply_flavor_bias(pool: list[dict], bias: dict | None) -> list[dict]:
     return pool
 
 
+def hard_chat_terms(restrictions: list[str]) -> list[str]:
+    """聊天回复/对话约束后置检查用的硬禁忌关键词（只收硬项，不含低糖/低盐等软目标）。"""
+    terms: set[str] = set()
+    for restriction in restrictions:
+        if restriction in ("素食", "蛋奶素", "奶蛋素"):
+            terms.update(MEAT_KEYWORDS)
+            terms.update(SEAFOOD_KEYWORDS)
+        elif restriction == "海鲜过敏":
+            terms.update(SEAFOOD_KEYWORDS)
+        elif restriction == "花生过敏":
+            terms.update(PEANUT_KEYWORDS)
+        elif restriction == "坚果过敏":
+            terms.update(NUT_KEYWORDS)
+        elif restriction == "乳糖不耐":
+            terms.update(DAIRY_KEYWORDS)
+        elif restriction == "麸质过敏":
+            terms.update(GLUTEN_KEYWORDS)
+        elif restriction == "大豆过敏":
+            terms.update(SOY_KEYWORDS)
+        elif restriction == "不吃猪肉":
+            terms.update(PORK_KEYWORDS)
+        elif restriction == "清真":
+            terms.update(PORK_KEYWORDS)
+            terms.update(ALCOHOL_KEYWORDS)
+        elif restriction == "不吃牛肉":
+            terms.update(BEEF_KEYWORDS)
+        elif restriction == "忌辣":
+            terms.update(SPICY_KEYWORDS)
+    return sorted((term for term in terms if len(term) >= 2), key=len, reverse=True)
+
+
 def _meal_pool(
     meal_type: str,
     restrictions: list[str],
@@ -681,6 +713,7 @@ def _solve_day(
     pagoda_hard: tuple[str, ...] | None = None,
     species_min: int | None = None,
     time_limit: float | None = None,
+    hint: dict[tuple[str, str], int] | None = None,
 ) -> tuple[dict[str, list[tuple[dict, int]]] | None, int]:
     """构造并求解单日模型；返回 (选菜结果, CP-SAT status)。
 
@@ -952,13 +985,21 @@ def _solve_day(
 
     model.Minimize(sum(terms))
 
+    # 前一天的排餐作为热启动提示：跨天只禁少量重复菜，基于昨天的菜单微调
+    # 比从零搜索更快找到可行解（私有线索，不约束最终解）。
+    if hint:
+        for key, x_var in x.items():
+            servings = max(0, min(int(hint.get(key, 0)), 4))
+            model.AddHint(x_var, servings)
+            model.AddHint(y[key], 1 if servings > 0 else 0)
+
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = time_limit if time_limit else SOLVER_TIME_LIMIT
     solver.parameters.num_search_workers = 8
     solver.parameters.random_seed = 0
-    # presolve 曾在旧模型上卡 0 branch（9.15 实测），扩池+宝塔硬约束的新模型上
-    # 实测开启后收敛更快，保持开启
-    solver.parameters.cp_model_presolve = True
+    # 关掉 presolve：模型扩池后 presolve 本身就要 2s+，关掉后首个可行解
+    # 从 ~2.8s 降到 ~0.9-1.5s，7 天方案总耗时从一分多钟降到 25s 左右（9.15 实测）。
+    solver.parameters.cp_model_presolve = False
     status = solver.Solve(model)
 
     if status == cp_model.MODEL_INVALID:
@@ -1086,6 +1127,28 @@ def build_day(
     vegetarian = "素食" in restrictions or "蛋奶素" in restrictions or "奶蛋素" in restrictions
     prior_days = prior_days or []
 
+    # 热启动提示：沿用前一天每道菜的份数（按标准份量折算），交给 CP-SAT 作搜索起点
+    hint: dict[tuple[str, str], int] = {}
+    if prior_days:
+        portion_of = {
+            (meal_type, food["name"]): float(food.get("common_portion_g") or 100)
+            for meal_type in pools for food in pools[meal_type]
+        }
+        last = prior_days[-1]
+        last_meals = last.get("meals") if isinstance(last, dict) else getattr(last, "meals", None)
+        for meal in last_meals or []:
+            meal_type = meal.get("meal_type") if isinstance(meal, dict) else getattr(meal, "meal_type", None)
+            items = (meal.get("items") if isinstance(meal, dict) else getattr(meal, "items", None)) or []
+            for item in items:
+                name = item.get("name") if isinstance(item, dict) else getattr(item, "name", None)
+                portion = item.get("portion_g") if isinstance(item, dict) else getattr(item, "portion_g", 0)
+                if not (meal_type and name):
+                    continue
+                key = (str(meal_type), str(name))
+                base = portion_of.get(key)
+                if base:
+                    hint[key] = max(1, min(MAX_SERVINGS, int(round(float(portion or base) / base))))
+
     # 降级顺序：先保证营养（七项全硬），营养满足不了才动多样性，最后才动结构项。
     # 最后一级放宽除蛋/豆外的宝塔硬层（蛋和豆份量小、最容易被挤没，保持硬卡），
     # 种类下限降到 10：宁可「差一点全达标」留痕降级，也不直接拒出方案
@@ -1118,6 +1181,7 @@ def build_day(
                 pagoda_hard=pagoda_hard,
                 species_min=species_min,
                 time_limit=time_limit,
+                hint=hint or None,
             )
             selected, status = _solve_day(**solve_kwargs)
             if (selected is None and status == cp_model.UNKNOWN
