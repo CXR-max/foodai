@@ -33,6 +33,8 @@ const router = createRouter({
         { path: 'm/analysis', name: 'm-analysis', component: () => import('@/views/mobile/MobileAnalysisView.vue'), meta: { title: '个人分析', mobile: true } },
         // 融合：手环数据（设备页），手机端从「我的」进入
         { path: 'm/band', name: 'm-band', component: () => import('@/views/DeviceView.vue'), meta: { title: '手环数据', mobile: true } },
+        // 新增：身体推演模拟器（纯前端 what-if，手机端二级页，从「我的」进入）
+        { path: 'm/whatif', name: 'm-whatif', component: () => import('@/views/mobile/MobileWhatIfView.vue'), meta: { title: '身体推演', mobile: true } },
 
         // ---- 桌面端原有页面（布局与行为保持不变）----
         { path: 'dashboard', name: 'dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: '仪表盘' } },
