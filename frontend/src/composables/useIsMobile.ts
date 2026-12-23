@@ -14,8 +14,15 @@ export const isNarrow = ref(false)
 export const viewportWidth = ref(0)
 
 function sync() {
-  const w = window.innerWidth || document.documentElement.clientWidth || 0
+  let w = window.innerWidth || document.documentElement.clientWidth || 0
   viewportWidth.value = w
+  // 浏览器开了「桌面版网站」时，视口会被强制放大到 ~980px，
+  // 导致手机误渲染桌面布局；此时用「物理屏幕窄 + 触屏」兜底判定，
+  // 并按物理屏幕宽度参与窄屏判断
+  const sw = Math.min(window.screen?.width || 0, window.screen?.height || 0)
+  const coarsePointer = window.matchMedia?.('(pointer: coarse)')?.matches ?? false
+  const desktopModeMobile = coarsePointer && sw > 0 && sw <= 500 && w > MOBILE_MAX
+  if (desktopModeMobile) w = sw
   isMobile.value = w <= MOBILE_MAX
   isNarrow.value = w <= NARROW_MAX
 }

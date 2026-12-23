@@ -63,6 +63,13 @@ function uaText() {
 function browserName(ua: string) {
   if (/MicroMessenger/i.test(ua)) return '微信内置浏览器'
   if (/\bQQ\//.test(ua)) return 'QQ 内置浏览器'
+  if (/Quark/i.test(ua)) return '夸克浏览器'
+  if (/(?:^|\s)(?:UBrowser|UCBrowser)/i.test(ua)) return 'UC 浏览器'
+  if (/MiuiBrowser/i.test(ua)) return '小米浏览器'
+  if (/HeyTapBrowser/i.test(ua)) return 'OPPO 浏览器'
+  if (/VivoBrowser/i.test(ua)) return 'vivo 浏览器'
+  if (/HuaweiBrowser|HUAWEIBROWSER/i.test(ua)) return '华为浏览器'
+  if (/Baidu|baiduboxapp/i.test(ua)) return '百度 App'
   if (/EdgA?\//i.test(ua)) return 'Edge'
   if (/Chrome\//i.test(ua)) return 'Chrome'
   if (/SamsungBrowser/i.test(ua)) return '三星浏览器'
@@ -91,7 +98,11 @@ export function useMiBand() {
     const ua = uaText()
     const browser = browserName(ua)
     const platform = platformName(ua)
-    const isWeChat = browser === '微信内置浏览器' || browser === 'QQ 内置浏览器'
+    // 夸克/UC/厂商自带浏览器是 WebView 或自有内核：就算有 bluetooth 接口也没有
+    // 系统蓝牙选择器，点按钮不会弹设备列表，只会立刻报「找不到设备」。
+    const noChooser = /夸克|UC|小米浏览器|OPPO 浏览器|vivo 浏览器|华为浏览器|百度 App/
+      .test(browser)
+    const isWeChat = browser === '微信内置浏览器' || browser === 'QQ 内置浏览器' || noChooser
     const isIOS = platform === 'iOS'
     const hasBT = supportsBluetooth()
     const secure = typeof window !== 'undefined' && !!window.isSecureContext
@@ -102,7 +113,10 @@ export function useMiBand() {
         label: '浏览器 / 系统',
         value: `${browser} · ${platform}`,
         state: isWeChat || isIOS ? 'bad' : 'ok',
-        hint: isWeChat ? '内置浏览器没有蓝牙接口，请点右上角「…」→ 在浏览器打开'
+        hint: isWeChat
+          ? noChooser
+            ? '这个浏览器没有系统蓝牙选择器（就算有蓝牙接口也弹不出设备列表），请复制网址用 Chrome / Edge 打开'
+            : '内置浏览器没有蓝牙接口，请点右上角「…」→ 在浏览器打开'
           : isIOS ? 'iOS 所有浏览器都不支持 Web Bluetooth' : undefined,
       },
       {
@@ -132,7 +146,9 @@ export function useMiBand() {
       title = '页面不是安全上下文，浏览器把蓝牙接口关掉了'
     } else if (isWeChat) {
       reason = 'WECHAT'
-      title = '微信内置浏览器不支持蓝牙，需要在系统浏览器里打开'
+      title = noChooser
+        ? '夸克 / UC / 厂商自带浏览器没有系统蓝牙选择器，请用 Chrome 或 Edge 打开本页'
+        : '微信/QQ 内置浏览器不支持蓝牙，需要在系统浏览器里打开'
     } else if (isIOS) {
       reason = 'IOS'
       title = 'iOS 上的浏览器都不支持 Web Bluetooth'
@@ -173,8 +189,10 @@ export function useMiBand() {
         ],
       })
     } catch (e: any) {
-      if (e?.name === 'NotFoundError')
-        return null                       // 用户取消选择，不算错误
+      if (e?.name === 'NotFoundError') {
+        // 选择器里没选（用户取消），或扫描不到任何设备（定位权限被关时常见）
+        return null
+      }
       if (e?.name === 'SecurityError')
         throw new Error('浏览器拦下了这次蓝牙请求（需要由「点击」直接触发），请再点一次按钮')
       if (e?.name === 'NotSupportedError')
@@ -326,9 +344,152 @@ export function useMiBand() {
     server.value = null
   }
 
+  // ---------------------------------------------------------------- 持续实时模式
+  // 「点一次读一次」的 capture() 结尾会断开，页面数字只跳 8 秒。
+  // 这里改造为：保持 GATT 连接 + 心率通知持续订阅 + 电量周期轮询 +
+  // 断线自动重连，用于安卓手机页面上「持续实时心率 / 电量」的演示。
+  const liveOn = ref(false)
+  const liveHr = ref<number | null>(null)
+  const liveBattery = ref<number | null>(null)
+  const liveName = ref('')
+  const reconnecting = ref(false)
+  let hrChar: any = null
+  let hrHandler: ((ev: any) => void) | null = null
+  let batteryTimer: number | undefined
+
+  /** 订阅心率通知并持续回调（不自动停） */
+  async function subscribeHr(onValue: (hr: number) => void): Promise<boolean> {
+    try {
+      const svc = await server.value.getPrimaryService(UUID.hrService)
+      const ch = await svc.getCharacteristic(UUID.hrMeasure)
+      hrHandler = (ev: any) => {
+        try {
+          const v: DataView = ev.target.value
+          const flags = v.getUint8(0)
+          onValue(flags & 0x01 ? v.getUint16(1, true) : v.getUint8(1))
+        } catch { /* 单包解析失败不影响后续 */ }
+      }
+      ch.addEventListener('characteristicvaluechanged', hrHandler)
+      await ch.startNotifications()
+      hrChar = ch
+      return true
+    } catch {
+      hrChar = null
+      hrHandler = null
+      return false
+    }
+  }
+
+  async function unsubscribeHr() {
+    if (hrChar) {
+      try { await hrChar.stopNotifications() } catch { /* 连接已断时忽略 */ }
+      try { hrChar.removeEventListener('characteristicvaluechanged', hrHandler!) } catch { /* 忽略 */ }
+    }
+    hrChar = null
+    hrHandler = null
+  }
+
+  /** 断线后静默重连（同一设备不再弹选择器），n 次失败才判离线 */
+  async function tryReconnect(tries: number, onHr?: (hr: number) => void) {
+    reconnecting.value = true
+    for (let i = 0; i < tries && liveOn.value; i++) {
+      await new Promise((r) => setTimeout(r, 3000 * (i + 1)))
+      try {
+        server.value = await device.value.gatt.connect()
+        await subscribeHr((hr) => { liveHr.value = hr; onHr?.(hr) })
+        reconnecting.value = false
+        return
+      } catch { /* 下一轮再试 */ }
+    }
+    reconnecting.value = false
+    liveOn.value = false
+  }
+
+  /**
+   * 持续实时：选设备 → 连接 → 读一次电量/固件/步数 → 保持连接持续订阅心率。
+   * 返回的快照和 capture() 同构，调用方（设备页）可先走一遍绑定/入库流程。
+   */
+  async function startLive(opts: {
+    onHr?: (hr: number | null) => void
+    onBattery?: (b: number | null) => void
+    onLost?: () => void
+  } = {}): Promise<BandSnapshot> {
+    const d = diagnose()
+    if (!d.canTry) throw new Error(d.reason === 'INSECURE' ? 'INSECURE' : d.title)
+
+    connecting.value = true
+    lastError.value = ''
+    const unsupported: string[] = []
+    try {
+      const picked = await requestDevice()
+      if (!picked)
+        throw new Error('CANCELLED')
+      await connect()
+      liveName.value = picked.name
+
+      const battery = await readBattery()
+      const firmware = await readFirmware()
+      const steps = await readSteps(unsupported)
+      liveBattery.value = battery
+      liveOn.value = true
+
+      // 心率：持续订阅，不来回断；数值写进 liveHr 并回调
+      await subscribeHr((hr) => {
+        liveHr.value = hr
+        opts.onHr?.(hr)
+      })
+
+      // 电量：不用高频刷，每 60 秒读一次足够
+      batteryTimer = window.setInterval(async () => {
+        if (!liveOn.value) return
+        const b = await readBattery()
+        if (b != null) {
+          liveBattery.value = b
+          opts.onBattery?.(b)
+        }
+      }, 60000)
+
+      // 系统侧断开（手环走远/关蓝牙）：自动重连，重连失败才置离线
+      device.value?.addEventListener?.('gattserverdisconnected', () => {
+        if (!liveOn.value) return
+        server.value = null
+        void tryReconnect(3, (hr) => opts.onHr?.(hr)).then(() => {
+          if (!liveOn.value) opts.onLost?.()
+        })
+      })
+
+      return {
+        ble_name: picked.name,
+        device_id: picked.id,
+        steps, battery, heart_rate: liveHr.value, firmware, unsupported,
+        needs_auth: unsupported.some((s) => s.includes('认证')),
+      }
+    } catch (e: any) {
+      lastError.value = e?.message || String(e)
+      await stopLive()
+      throw e
+    } finally {
+      connecting.value = false
+    }
+  }
+
+  /** 主动退出持续实时模式 */
+  async function stopLive() {
+    liveOn.value = false
+    reconnecting.value = false
+    if (batteryTimer) { clearInterval(batteryTimer); batteryTimer = undefined }
+    await unsubscribeHr()
+    await disconnect()
+    liveHr.value = null
+    liveBattery.value = null
+    liveName.value = ''
+  }
+
   return {
     connecting, readingHr, lastError,
     supportsBluetooth, checkSupport, diagnose,
     capture, disconnect,
+    liveOn, liveHr, liveBattery, liveName, reconnecting,
+    startLive, stopLive,
   }
 }

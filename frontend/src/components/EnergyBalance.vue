@@ -3,9 +3,11 @@
 // 摄入读主分支 diet_intake 口径；总消耗 = 基础代谢 + 手动运动打卡 + 手环活动，
 // 后两项单独列出来，直观体现「自己打卡的」和「手环记录的」两个来源。
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { getEnergy } from '@/api/stats'
 import type { EnergyResult } from '@/api/stats'
 
+const router = useRouter()
 const e = ref<EnergyResult | null>(null)
 const loading = ref(true)
 
@@ -108,6 +110,16 @@ const bandSourceText = computed(() => {
         </p>
       </template>
       <div v-else class="skeleton">暂时取不到能量数据</div>
+
+      <!-- 融合：身体推演模拟器入口（卡片底部，独立于能量数据状态，始终可进） -->
+      <button class="eb-whatif" type="button" @click="router.push('/m/whatif')">
+        <span class="eb-whatif-icon">🔮</span>
+        <span class="eb-whatif-text">
+          <b>试试改变习惯，看看 3 个月后会怎样</b>
+          <em>身体推演 · 少吃一点 / 多走一点，即时对比体重曲线</em>
+        </span>
+        <span class="eb-whatif-arrow">›</span>
+      </button>
     </div>
   </section>
 </template>
@@ -164,6 +176,22 @@ const bandSourceText = computed(() => {
 .eb-verdict { margin: 10px 2px 0; font-size: 12px; color: #606266; line-height: 1.6; }
 .eb-foot { margin: 4px 2px 0; font-size: 11px; color: #a8abb2; line-height: 1.5; }
 .skeleton { font-size: 13px; color: #909399; text-align: center; padding: 16px; }
+
+/* 身体推演入口：与能量天平同卡，视觉上收口为一行引导（不改全局样式） */
+.eb-whatif {
+  display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box;
+  /* 右侧留白：避开「我的」页右下角悬浮的 AI 教练 FAB，保证文案与箭头不被遮挡 */
+  margin-top: 12px; padding: 11px 56px 11px 12px;
+  border: 1px solid #d9edc8; border-radius: 10px;
+  background: #f3faee; text-align: left; cursor: pointer;
+  transition: background .15s, transform .15s;
+}
+.eb-whatif:active { background: #e6f4d9; transform: scale(.995); }
+.eb-whatif-icon { font-size: 18px; flex: none; }
+.eb-whatif-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.eb-whatif-text b { font-size: 12.5px; font-weight: 700; color: #3f6b28; }
+.eb-whatif-text em { font-style: normal; font-size: 10.5px; color: #8a9a7d; line-height: 1.4; }
+.eb-whatif-arrow { flex: none; font-size: 20px; color: #7aa828; font-weight: 700; }
 
 @media (max-width: 360px) {
   .eb-ring, .eb-svg { width: 92px; height: 92px; }

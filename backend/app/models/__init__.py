@@ -35,6 +35,8 @@ from app.models.territory import (TerritoryCell, TerritoryChallenge, TerritoryEv
 from app.models.checkup import Checkup
 # 手环接入（融合自 feat/personalized-burn）：设备登记 / 每日指标 / 分钟级实时样本
 from app.models.device import Device, DeviceMetric, DeviceSample
+# 手机侧自动同步（iPhone 快捷指令上报）：加密凭据 / 同步运行记录
+from app.models.device_sync import DeviceSyncCredential, DeviceSyncRun
 from app.models.food import (
     Food,
     FoodAlias,
@@ -57,6 +59,7 @@ __all__ = [
     "TerritoryChallenge", "UserFriend",
     "Checkup",
     "Device", "DeviceMetric", "DeviceSample",
+    "DeviceSyncCredential", "DeviceSyncRun",
     "Food", "FoodAlias", "FoodRelation", "FoodIngredient",
     "FoodRecipe", "FoodRecipeItem", "ImportBatch",
 ]

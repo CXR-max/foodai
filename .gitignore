@@ -106,6 +106,13 @@ _remote_main/
 backend/tools/.tmp_*
 backend/_backend_merge.log
 .npm-cache/
+# 本地自签名 HTTPS 证书（含局域网 IP SAN，每人自己生成）
+frontend/.certs/
+
+# 手机侧自动同步：AES-GCM 主密钥与本地服务日志，绝不入库
+backend/.sync_key
+backend/_backend_http.log
+frontend/_vite_http.log
 
 # 仓库根目录的一次性调试脚本与其输出（历史遗留，已清理，不再入库）
 /_*.py
@@ -123,7 +130,6 @@ backend/test_write.db*
 
 # 本地工作目录（PPT/截图等临时产物）
 .tmp_ppt/
-.tmp_shots/
 
 # 架构图的位图副本：由 build_architecture*.py 从同名 SVG 渲染得到，不入库
 docs/architecture/architecture-slide.png

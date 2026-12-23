@@ -17,5 +17,8 @@ opencc-python-reimplemented>=0.1.7
 ortools>=9.10
 # 排行榜 ZSet（可选组件：装了才启用，没装自动降级 SQLite）
 redis>=5.0
+# 手环自动同步：同步令牌的 AES-GCM 加解密（app/services/sync_crypto.py）
+# CI 是干净环境按本文件装包，漏了它会在 pytest 收集阶段 import app.main 直接崩
+cryptography>=42.0
 # 测试（CI 的「后端测试」步骤直接跑 pytest）
 pytest>=8.0

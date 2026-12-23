@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 移动端「我的」：数据总览 + 今日三环（饮食/运动/睡眠，读计划模块的目标）+ 功能收口
+// 移动端「我的」：数据总览 + 功能入口 + 能量天平（含身体推演入口）+ AI 教练
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import * as statsApi from '@/api/stats'
@@ -21,6 +21,7 @@ const loading = ref(true)
 const shortcuts = [
   { title: '健康档案', icon: '👤', path: '/profile' },
   { title: '数据追踪', icon: '📈', path: '/stats' },
+  { title: '身体推演', icon: '🔮', path: '/m/whatif' },
   { title: '积分商城', icon: '🛍', path: '/mall' },
   { title: '成就徽章', icon: '🎖', path: '/achievements' },
   { title: '排行榜', icon: '🏆', path: '/leaderboard' },
@@ -34,28 +35,7 @@ const calPct = computed(() => {
   return Math.min(100, Math.round(((day.value?.intake.calories || 0) / max) * 100))
 })
 
-const dietPct = computed(() => calPct.value)
-
-const sportPct = computed(() => {
-  const min = day.value?.targets.exercise_burn_min
-  if (!min) return 0
-  return Math.min(100, Math.round(((day.value?.burn.exercise_kcal || 0) / min) * 100))
-})
-
-const sleepPct = computed(() => {
-  const min = day.value?.targets.sleep_min_h
-  if (!min) return 0
-  const hours = day.value?.sleep?.duration_h || 0
-  return Math.min(100, Math.round((hours / min) * 100))
-})
-
-const waterPct = computed(() => {
-  const target = day.value?.water.target_ml
-  if (!target) return 0
-  return Math.min(100, Math.round(((day.value?.water.total_ml || 0) / target) * 100))
-})
-
-// 环下面显示「实际 / 推荐区间」，区间来自后端 metric_bands，和日程页同源
+// 实际 / 推荐区间，区间来自后端 metric_bands，和日程页同源
 const bands = computed(() => day.value?.bands || [])
 const bandText = (key: string) => {
   const b = bands.value.find((x) => x.key === key)
@@ -146,55 +126,8 @@ onMounted(() => {
       </div>
     </section>
 
-    <!-- 今日三环：目标全部来自计划模块，和日程/运动同一套数 -->
-    <section class="block">
-      <h3 class="block-title">
-        今日三环
-        <em v-if="day?.plan?.day_index">计划第 {{ day.plan.day_index }} 天</em>
-      </h3>
-      <div class="card">
-        <div class="rings">
-          <div class="ring">
-            <el-progress type="circle" :percentage="dietPct" :width="72" :stroke-width="7" color="#67c23a">
-              <span class="ring-num">{{ dietPct }}%</span>
-            </el-progress>
-            <span class="ring-label">饮食</span>
-            <em>{{ Math.round(day?.intake.calories || 0) }}</em>
-            <em class="ring-range">{{ bandText('calorie') || `≤${day?.targets.calorie_max || '—'} kcal` }}</em>
-          </div>
-          <div class="ring">
-            <el-progress type="circle" :percentage="sportPct" :width="72" :stroke-width="7" color="#e6a23c">
-              <span class="ring-num">{{ sportPct }}%</span>
-            </el-progress>
-            <span class="ring-label">运动</span>
-            <em>{{ Math.round(day?.burn.exercise_kcal || 0) }}</em>
-            <em class="ring-range">{{ bandText('exercise') || `≥${day?.targets.exercise_burn_min || '—'} kcal` }}</em>
-          </div>
-          <div class="ring">
-            <el-progress type="circle" :percentage="sleepPct" :width="72" :stroke-width="7" color="#409eff">
-              <span class="ring-num">{{ sleepPct }}%</span>
-            </el-progress>
-            <span class="ring-label">睡眠</span>
-            <em>{{ day?.sleep?.duration_h ? day.sleep.duration_h.toFixed(1) : 0 }}</em>
-            <em class="ring-range">{{ bandText('sleep') || `≥${day?.targets.sleep_min_h || 7} h` }}</em>
-          </div>
-          <div class="ring">
-            <el-progress type="circle" :percentage="waterPct" :width="72" :stroke-width="7" color="#79bbff">
-              <span class="ring-num">{{ waterPct }}%</span>
-            </el-progress>
-            <span class="ring-label">饮水</span>
-            <em>{{ day?.water.total_ml || 0 }}</em>
-            <em class="ring-range">{{ bandText('water') || `${day?.water.target_ml || 2000} ml` }}</em>
-          </div>
-        </div>
-        <p class="hint">
-          上方是实际值，下方是推荐区间（热量按下限~上限、运动/饮水/睡眠按区间）；
-          处在浮动容忍内也算达标。目标与日程、运动页同源，改计划会自动跟着变。
-        </p>
-      </div>
-    </section>
-
-    <!-- 融合：能量天平紧跟三环；摄入与主分支同源，消耗含「手动打卡 + 手环记录」 -->
+    <!-- 融合：能量天平；摄入与主分支同源，消耗含「手动打卡 + 手环记录」
+         （今日三环四环模块已按需求移除，能量天平与身体推演入口保留） -->
     <EnergyBalance />
 
     <!-- 融合：AI 教练只在这一页悬浮（FAB 抬到 tabBar 上方，不遮挡内容） -->
@@ -304,23 +237,5 @@ onMounted(() => {
 .grid-item:active { transform: scale(0.97); background: var(--mint); }
 .grid-icon { font-size: 20px; display: block; }
 .grid-title { font-size: 12px; color: var(--ink-2); display: block; margin-top: 6px; font-weight: 600; }
-.hint { font-size: 12px; color: var(--muted); margin: 12px 0 0; line-height: 1.75; }
-
-/* ---------- 今日三环 ---------- */
-.rings { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-.ring { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-.ring-num { font-size: 12px; font-weight: 800; color: var(--ink); }
-.ring-label { font-size: 12px; color: var(--ink-2); font-weight: 700; }
-.ring em { font-style: normal; font-size: 10px; color: #8b937f; text-align: center; line-height: 1.3; }
-.ring .ring-range { font-size: 9.5px; color: var(--muted); }
-.block-title em {
-  font-style: normal; font-size: 11.5px; font-weight: 500;
-  color: var(--muted); margin-left: auto;
-}
 .skeleton { font-size: 13px; color: var(--muted); text-align: center; padding: 16px; }
-
-/* 环形进度：统一成浅绿族，替换 Element 默认的蓝/橙混色（CSS stroke 覆盖 SVG 属性） */
-.m-page :deep(.el-progress-circle__track) { stroke: #eef4e3; }
-.m-page :deep(.el-progress-circle__path) { stroke: #97c459; }
-.m-page :deep(.el-progress__text) { color: var(--ink); }
 </style>
