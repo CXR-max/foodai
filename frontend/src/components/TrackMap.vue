@@ -8,10 +8,12 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { haversineM } from '@/utils/workout'
-import type { TrackPoint } from '@/platform/location'
+import type { GeoPoint, TrackPoint } from '@/platform/location'
 
 const props = withDefaults(defineProps<{
   points: TrackPoint[]
+  /** 最近一次真实定位：没有轨迹点（定位中/倒计时/原地没动）时也用来把地图定到真实位置 */
+  current?: GeoPoint | null
   /** 运动中：加当前位置蓝点、跟随 */
   live?: boolean
   height?: string
@@ -26,7 +28,7 @@ const offline = ref(false)
 const loading = ref(true)
 const follow = ref(true)
 const hasPoints = computed(() => props.points.length > 0)
-const showRecenter = computed(() => props.live && !follow.value && hasPoints.value)
+const showRecenter = computed(() => props.live && !follow.value && (hasPoints.value || !!props.current))
 
 const TILE_URL = ((import.meta.env.VITE_MAP_TILES as string | undefined)
   ?? 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}').trim()
@@ -45,6 +47,7 @@ let liveMarker: L.Marker | null = null
 let accCircle: L.Circle | null = null
 let ro: ResizeObserver | null = null
 let lastFollow = 0
+let lastCenterAt = 0
 let tileOk = 0
 let tileErr = 0
 
@@ -181,7 +184,7 @@ function initMap() {
     attributionControl: true,
     preferCanvas: true,
     inertia: true,
-  }).setView([31.2304, 121.4737], 15)
+  }).setView([34.5, 108.9], 4)
 
   addTiles()
   L.control.zoom({ position: 'bottomright' }).addTo(map)
@@ -217,10 +220,10 @@ function addKmMarkers(pts: TrackPoint[]) {
   }
 }
 
-function updateAccuracy(last: TrackPoint) {
+function updateAccuracy(last: GeoPoint | TrackPoint) {
   if (!map) return
   const acc = last.acc || 0
-  if (acc > 10 && acc <= 50) {
+  if (acc > 10 && acc <= 300) {
     if (!accCircle) {
       accCircle = L.circle(toLatLng(last), {
         radius: acc, color: '#409eff', weight: 1,
@@ -235,6 +238,37 @@ function updateAccuracy(last: TrackPoint) {
   }
 }
 
+/** 当前位置：优先真实定位 current，没有时退到轨迹最后一点 */
+function livePoint(): GeoPoint | TrackPoint | null {
+  if (props.current) return props.current
+  const pts = props.points
+  return pts.length ? pts[pts.length - 1] : null
+}
+
+/** 画/移动当前位置蓝点；center=true 时按跟随状态把地图挪到真实位置 */
+function placeLive(center = false) {
+  if (!map || !props.live) return
+  const p = livePoint()
+  if (!p) return
+  const ll = toLatLng(p)
+  if (!liveMarker) {
+    liveMarker = L.marker(ll, { icon: liveIcon(), interactive: false, zIndexOffset: 500 }).addTo(map)
+  } else {
+    liveMarker.setLatLng(ll)
+  }
+  updateAccuracy(p)
+  if (!center || !follow.value) return
+  const now = Date.now()
+  const far = map.distance(map.getCenter(), ll) > 200
+  if (now - lastCenterAt < 2500 && !far) return
+  lastCenterAt = now
+  if (props.points.length) {
+    map.panTo(ll, { animate: true, duration: 0.6 })
+  } else {
+    map.setView(ll, Math.max(map.getZoom(), 17), { animate: true })
+  }
+}
+
 function updateMarkers(pts: TrackPoint[]) {
   if (!map || !pts.length) return
   const last = pts[pts.length - 1]
@@ -246,11 +280,7 @@ function updateMarkers(pts: TrackPoint[]) {
     startMarker = L.marker(toLatLng(pts[0]), { icon: dotIcon('起', 'start'), interactive: false }).addTo(map)
   }
   if (props.live) {
-    if (!liveMarker) {
-      liveMarker = L.marker(toLatLng(last), { icon: liveIcon(), interactive: false, zIndexOffset: 500 }).addTo(map)
-    } else {
-      liveMarker.setLatLng(toLatLng(last))
-    }
+    placeLive(false)
   } else {
     if (!endMarker) {
       endMarker = L.marker(toLatLng(last), { icon: dotIcon('终', 'end'), interactive: false }).addTo(map)
@@ -264,7 +294,14 @@ function rebuild(fit = true) {
   if (!map) return
   clearLayers()
   const pts = props.points
-  if (!pts.length) return
+  if (!pts.length) {
+    // 还没开始记轨迹：直接把地图定到真实定位点（定位中/倒计时也能看到自己在哪）
+    if (props.live && props.current) {
+      lastCenterAt = 0
+      placeLive(fit)
+    }
+    return
+  }
 
   const ll = pts.map(toLatLng)
 
@@ -294,7 +331,7 @@ function rebuild(fit = true) {
   }
   addKmMarkers(pts)
   updateMarkers(pts)
-  updateAccuracy(pts[pts.length - 1])
+  if (!props.live) updateAccuracy(pts[pts.length - 1])
 
   if (fit) {
     if (pts.length === 1) {
@@ -330,7 +367,6 @@ function appendPoint(p: TrackPoint) {
   }
 
   updateMarkers(pts)
-  updateAccuracy(p)
 
   // 跨整公里时补一个公里牌
   if (kmLayer && props.showKm && pts.length > 2) {
@@ -342,21 +378,22 @@ function appendPoint(p: TrackPoint) {
     }
   }
 
-  // 跟随：每 4 秒平移一次，避免每秒都跳
+  // 跟随：每 4 秒平移一次，避免每秒都跳（优先跟真实定位点，平滑点只用于画线）
   if (props.live && follow.value) {
     const now = Date.now()
     if (now - lastFollow > 4000) {
       lastFollow = now
-      map.panTo(ll, { animate: true, duration: 0.8 })
+      const target = props.current ? toLatLng(props.current) : ll
+      map.panTo(target, { animate: true, duration: 0.8 })
     }
   }
 }
 
 function recenter() {
-  const pts = props.points
-  if (!map || !pts.length) return
+  const p = livePoint()
+  if (!map || !p) return
   follow.value = true
-  map.setView(toLatLng(pts[pts.length - 1]), Math.max(map.getZoom(), 16), { animate: true })
+  map.setView(toLatLng(p), Math.max(map.getZoom(), 16), { animate: true })
 }
 
 function retryTiles() {
@@ -375,12 +412,17 @@ onMounted(() => {
 watch(() => props.points, () => rebuild(true), { deep: false })
 watch(() => props.points.length, (len, old) => {
   if (!map) return
-  if (len === 0) { clearLayers(); return }
+  if (len === 0) { rebuild(true); return }
   if (len === 1 || len < old) { rebuild(true); return }
   if (len === old + 1) { appendPoint(props.points[len - 1]); return }
   rebuild(false)
 })
 watch(() => props.live, () => rebuild(true))
+// 真实定位更新：没有轨迹时把地图定过去，并实时挪蓝点
+watch(() => props.current, () => {
+  if (!map) return
+  placeLive(!props.points.length)
+})
 
 onBeforeUnmount(() => {
   ro?.disconnect()
@@ -401,7 +443,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="track-map" :style="{ height }">
     <div ref="wrap" class="map-canvas"></div>
-    <div v-if="!hasPoints" class="empty">暂无轨迹</div>
+    <div v-if="!hasPoints && !live" class="empty">暂无轨迹</div>
     <div v-if="loading && hasPoints" class="loading">地图加载中…</div>
     <div v-if="offline" class="tip">
       底图加载失败，轨迹仍可查看

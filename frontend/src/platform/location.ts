@@ -24,6 +24,12 @@ export interface TrackPoint {
   acc?: number | null
 }
 
+export interface GeoPoint {
+  lat: number
+  lng: number
+  acc?: number | null
+}
+
 export type TrackerState = 'idle' | 'locating' | 'countdown' | 'running' | 'paused' | 'stopped'
 export type PauseReason = 'manual' | 'auto' | 'background' | null
 
@@ -39,9 +45,10 @@ export interface RunDraft {
 }
 
 const DRAFT_KEY = 'foodai.run.draft.v1'
+const LAST_GEO_KEY = 'foodai.geo.last.v1'
 
-/** 精度差于 50m 的点直接丢 */
-const MAX_ACCURACY_M = 50
+/** 精度差于 80m 的点直接丢（室内/树荫下 GPS 经常 40~70m，太严会一个点都记不到） */
+const MAX_ACCURACY_M = 80
 /** 跑步不可能超过 12m/s（2'20"/km） */
 const MAX_SPEED_MPS = 12
 /** 站立超过 20 秒自动暂停 */
@@ -58,13 +65,28 @@ function uuid(): string {
 function geoErrorText(e: GeolocationPositionError | any): string {
   switch (e?.code) {
     case 1:
-      return '定位权限被拒绝：请在浏览器地址栏左侧的权限图标里允许定位'
+      return '定位权限被拒绝：请在系统设置中允许「识膳智行」使用定位，或点浏览器地址栏左侧的权限图标允许定位'
     case 2:
-      return '暂时拿不到位置：到室外或窗边再试一次'
+      return '暂时拿不到位置：请确认手机/电脑的系统定位开关已打开，到窗边或室外再试'
     case 3:
-      return '定位超时：信号弱，请重试'
+      return '定位超时：系统定位可能未开启或信号太弱，请到窗边或室外重试'
     default:
       return '定位失败，请检查系统定位是否开启'
+  }
+}
+
+function loadCachedGeo(): GeoPoint | null {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(LAST_GEO_KEY)
+    if (!raw) return null
+    const d = JSON.parse(raw)
+    if (!Number.isFinite(d?.lat) || !Number.isFinite(d?.lng)) return null
+    // 超过 24 小时的缓存不用，避免一打开定位到很久以前的地方
+    if (Date.now() - (d.ts || 0) > 24 * 3600 * 1000) return null
+    return { lat: d.lat, lng: d.lng, acc: d.acc ?? null }
+  } catch {
+    return null
   }
 }
 
@@ -76,6 +98,8 @@ export function useRunTracker() {
   const distanceM = ref(0)
   const elapsedSec = ref(0)
   const accuracy = ref<number | null>(null)
+  /** 最近一次真实定位（即使还在定位/倒计时/原地没动，也用来在地图上显示“我在这”) */
+  const current = ref<GeoPoint | null>(null)
   const error = ref<string | null>(null)
   const speedMps = ref(0)
   const countdown = ref(0)
@@ -100,6 +124,19 @@ export function useRunTracker() {
   let skipNext = false
   let lastAcceptAt = 0
   let lastDraftAt = 0
+  let lastGeoSaveAt = 0
+
+  function saveCachedGeo(p: GeoPoint) {
+    if (typeof localStorage === 'undefined') return
+    const now = Date.now()
+    if (now - lastGeoSaveAt < 4000) return
+    lastGeoSaveAt = now
+    try {
+      localStorage.setItem(LAST_GEO_KEY, JSON.stringify({ ...p, ts: now }))
+    } catch {
+      /* 存不下就忽略 */
+    }
+  }
 
   const isSupported = typeof navigator !== 'undefined' && !!navigator.geolocation
   // 非安全上下文（http + 局域网 IP）浏览器会直接拒绝定位，提前提示比"一直转圈"好
@@ -284,12 +321,14 @@ export function useRunTracker() {
   function onPosition(pos: GeolocationPosition) {
     const acc = pos.coords.accuracy
     accuracy.value = acc
-    const p: TrackPoint = {
+    const fix: GeoPoint = {
       lat: pos.coords.latitude,
       lng: pos.coords.longitude,
-      t: elapsedSec.value,
       acc,
     }
+    current.value = fix
+    saveCachedGeo(fix)
+    const p: TrackPoint = { ...fix, t: elapsedSec.value }
     if (state.value === 'running' || (state.value === 'paused' && autoPaused.value)) {
       acceptPoint(p)
     }
@@ -332,6 +371,7 @@ export function useRunTracker() {
     elapsedSec.value = 0
     accuracy.value = null
     error.value = null
+    current.value = null
     speedMps.value = 0
     countdown.value = 0
     pauseReason.value = null
@@ -348,18 +388,27 @@ export function useRunTracker() {
     demoTick = 0
   }
 
-  function firstFix(): Promise<GeolocationPosition> {
+  function getPos(opts: PositionOptions): Promise<GeolocationPosition> {
     return new Promise((resolve, reject) => {
-      navigator.geolocation.getCurrentPosition(resolve, reject, {
-        enableHighAccuracy: true,
-        timeout: 12000,
-        maximumAge: 0,
-      })
+      navigator.geolocation.getCurrentPosition(resolve, reject, opts)
     })
   }
 
+  /**
+  * 高精度 GPS 先拿一次；超时/拿不到时退到网络定位再拿一次。
+  * 室内 GPS 冷启动经常要 15~30 秒，12 秒就判失败太容易“定位不到”。
+  */
+  async function firstFix(): Promise<GeolocationPosition> {
+    try {
+      return await getPos({ enableHighAccuracy: true, timeout: 20000, maximumAge: 0 })
+    } catch (e: any) {
+      if (e?.code === 1) throw e
+      return await getPos({ enableHighAccuracy: false, timeout: 15000, maximumAge: 30000 })
+    }
+  }
+
   /** 等精度够好（或超时）再开始，避免用第一个粗点 */
-  async function waitWarmup(timeoutMs = 6000, target = 22) {
+  async function waitWarmup(timeoutMs = 8000, target = 35) {
     const t0 = Date.now()
     while (Date.now() - t0 < timeoutMs) {
       if (accuracy.value != null && accuracy.value <= target) return
@@ -390,11 +439,23 @@ export function useRunTracker() {
     skipNext = false
     startTimer()
     requestWakeLock()
+    // 把当前真实位置作为轨迹起点：刚开跑/原地不动时地图也能正确定位到自己
+    if (current.value) {
+      acceptPoint({
+        lat: current.value.lat,
+        lng: current.value.lng,
+        t: elapsedSec.value,
+        acc: current.value.acc,
+      })
+    }
   }
 
   async function prepare(): Promise<boolean> {
+    const cached = loadCachedGeo()
     reset()
     error.value = null
+    // 先用上次的位置顶一下，地图不用先跳到别的城市；拿到真实定位后立刻覆盖
+    if (cached) current.value = cached
 
     if (!isSupported) {
       error.value = '当前浏览器不支持定位功能'
@@ -411,6 +472,13 @@ export function useRunTracker() {
     try {
       const first = await firstFix()
       accuracy.value = first.coords.accuracy
+      const fix: GeoPoint = {
+        lat: first.coords.latitude,
+        lng: first.coords.longitude,
+        acc: first.coords.accuracy,
+      }
+      current.value = fix
+      saveCachedGeo(fix)
       startWatch()
       await waitWarmup()
       if (state.value !== 'locating') return false
@@ -451,6 +519,7 @@ export function useRunTracker() {
 
   function startDemo() {
     reset()
+    current.value = null
     isDemo.value = true
     clientId.value = uuid()
     state.value = 'countdown'
@@ -632,7 +701,7 @@ export function useRunTracker() {
   }
 
   return {
-    state, points, distanceM, elapsedSec, accuracy, error, speedMps,
+    state, points, distanceM, elapsedSec, accuracy, current, error, speedMps,
     countdown, pauseReason, autoPaused, gapNotice, isDemo, autoPauseEnabled,
     draft, clientId, startedAt,
     avgPaceSecKm, currentPaceSecKm, accuracyLabel, isSupported, isSecure,

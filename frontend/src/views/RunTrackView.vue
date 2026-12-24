@@ -20,7 +20,7 @@ const demoMode = route.query.demo === '1'
 
 const tracker = useRunTracker()
 const {
-  state, points, distanceM, elapsedSec, accuracy, error, avgPaceSecKm, currentPaceSecKm,
+  state, points, distanceM, elapsedSec, accuracy, current, error, avgPaceSecKm, currentPaceSecKm,
   accuracyLabel, countdown, pauseReason, gapNotice, isDemo,
   autoPauseEnabled, clientId, startedAt, isSecure,
 } = tracker
@@ -373,7 +373,8 @@ onBeforeUnmount(() => {
       <div class="map-wrap">
         <TrackMap
           :points="points"
-          :live="running || paused"
+          :current="current"
+          :live="running || paused || locating || counting"
           :sport="sport"
           height="100%"
         />
