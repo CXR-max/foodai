@@ -14,7 +14,7 @@ import { getApiBase, isNativeApp } from '@/utils/serverConfig'
  * - 手机 App（Capacitor）：读取 App 内「服务器设置」（localStorage），
  *   没设置过就用构建时注入的 VITE_DEFAULT_SERVER / VITE_API_BASE
  */
-const API_BASE = getApiBase()
+export const API_BASE = getApiBase()
 
 /**
  * 后端根地址（去掉 /api 后缀）。

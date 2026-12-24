@@ -1,5 +1,5 @@
 // 养生方案接口
-import { del, get, post, put } from './http'
+import { API_BASE, del, get, post, put } from './http'
 
 export interface PlanMealItem {
   name: string
@@ -334,7 +334,7 @@ export async function generatePlanStream(
   handlers: StreamHandlers,
 ): Promise<void> {
   const token = localStorage.getItem('token')
-  const resp = await fetch('/api/plans/generate-stream', {
+  const resp = await fetch(`${API_BASE}/plans/generate-stream`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -417,7 +417,7 @@ export async function chatPlanStream(
   handlers: { onDelta: (t: string) => void; onDone: () => void; onError: (m: string) => void },
 ): Promise<void> {
   const token = localStorage.getItem('token')
-  const resp = await fetch('/api/plans/chat-stream', {
+  const resp = await fetch(`${API_BASE}/plans/chat-stream`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
